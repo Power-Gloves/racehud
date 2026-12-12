@@ -1,3 +1,5 @@
+import { trackProjection, stats } from './stats'
+import { lapClock } from './../telemetry/session'
 /**
  * 通用 widget canvas 绘制工具
  *
@@ -80,10 +82,7 @@ export function drawSpeedGauge(
   skin: WidgetSkin,
 ) {
   const speed = frame.current?.speed ?? 0
-  // 用整段最大速度做满刻度
-  let maxSpd = 0
-  for (const s of frame.samples) if (s.speed > maxSpd) maxSpd = s.speed
-  if (maxSpd < 1) maxSpd = 1
+  const maxSpd = stats(frame.samples).top
   const ratio = Math.max(0, Math.min(1, speed / maxSpd))
 
   drawCard(ctx, box, skin)
@@ -140,7 +139,7 @@ export function drawSpeedGauge(
   ctx.textBaseline = 'middle'
   if (skin.textShadow) { ctx.shadowColor = skin.textShadow; ctx.shadowBlur = 6 }
   const charW = numFontSize * 0.62
-  drawFixedWidthText(ctx, String(Math.round(speed)), cx, cy + r * 0.05, charW, 'center')
+  drawFixedWidthText(ctx, String(Math.round(speed * (frame.unit === 'mph' ? .621371 : 1))), cx, cy + r * 0.05, charW, 'center')
   ctx.restore()
 
   // 单位（数字下方）
@@ -166,7 +165,7 @@ export function drawSpeedGauge(
   ctx.fillText('0', z0x, z0y)
   const zmx = cx + Math.cos(endAng) * (r + lineW)
   const zmy = cy + Math.sin(endAng) * (r + lineW)
-  ctx.fillText(String(Math.round(maxSpd)), zmx, zmy)
+  ctx.fillText(String(Math.round(maxSpd * (frame.unit === 'mph' ? .621371 : 1))), zmx, zmy)
   ctx.restore()
 }
 
@@ -180,7 +179,7 @@ export function drawLapInfo(
   const cur = frame.current
   const lapNum = cur?.lapNum ?? 0
   const lapTimeMs = cur?.lapTimeInLap ?? 0
-  const bestCompare = cur?.bestCompare ?? 0
+  const bestCompare = cur?.bestCompare ?? NaN
 
   drawCard(ctx, box, skin)
   const pad = skin.padding ?? 10
@@ -320,17 +319,13 @@ export function drawLapList(
   ctx.fillText('LAPS', box.x + pad, box.y + pad)
   ctx.restore()
 
-  const valid = frame.laps.filter(l => l.lapNum > 0)
-  if (valid.length === 0) return
+  const valid = frame.laps.filter(l => l.lapNum > 0 && l.endT <= frame.playheadT && l !== frame.laps[frame.laps.length - 1])
+  if (!valid.length && !frame.bestLap) return
 
   // 锚定最快圈
   const bestLap = frame.bestLap
 
-  // 取最近 maxRecent 圈（围绕当前圈）
-  const curIdx = valid.findIndex(l => l.isCurrent)
-  const end = curIdx >= 0 ? curIdx + 1 : valid.length
-  const start = Math.max(0, end - maxRecent)
-  const recent = valid.slice(start, end)
+  const recent = valid.filter(l => !l.isBest).slice(-maxRecent)
 
   // 行高/字号根据 widget 尺寸动态算（让盒子刚好填满且不重叠）
   const totalRows = (bestLap ? 1 : 0) + recent.length
@@ -580,65 +575,16 @@ export function drawMiniMap(
   drawCard(ctx, box, skin)
   const pad = skin.padding ?? 8
 
-  // 选单圈底图：找点数最接近中位数的圈
-  const counts = new Map<number, number>()
-  for (const s of frame.samples) {
-    if (s.lapNum != null && s.lapNum > 0) counts.set(s.lapNum, (counts.get(s.lapNum) ?? 0) + 1)
-  }
-  let trackSamples = frame.samples
-  if (counts.size > 0) {
-    const sorted = [...counts.values()].sort((a, b) => a - b)
-    const median = sorted[Math.floor(sorted.length / 2)]
-    let bestLapNum: number | undefined
-    let bestDiff = Infinity
-    for (const [num, c] of counts) {
-      const diff = Math.abs(c - median)
-      if (diff < bestDiff) { bestDiff = diff; bestLapNum = num }
-    }
-    const filtered = frame.samples.filter(s => s.lapNum === bestLapNum)
-    if (filtered.length > 10) trackSamples = filtered
-  }
+  const trackSamples = stats(frame.samples).track
   if (trackSamples.length < 2) return
 
-  // 经纬度范围 + cosLat 校正
-  let minLat = Infinity, maxLat = -Infinity, minLng = Infinity, maxLng = -Infinity
-  for (const s of trackSamples) {
-    if (s.lat < minLat) minLat = s.lat
-    if (s.lat > maxLat) maxLat = s.lat
-    if (s.lng < minLng) minLng = s.lng
-    if (s.lng > maxLng) maxLng = s.lng
-  }
-  const midLat = (minLat + maxLat) / 2
-  const cosLat = Math.cos(midLat * Math.PI / 180)
-  const wMeters = (maxLng - minLng) * cosLat || 1e-9
-  const hMeters = (maxLat - minLat) || 1e-9
-  const innerW = box.w - pad * 2 - 14 // 给 label 留空
-  const innerH = box.h - pad * 2 - 14
-  const scale = Math.min(innerW / wMeters, innerH / hMeters)
-  const drawW = wMeters * scale
-  const drawH = hMeters * scale
-  const offX = box.x + pad + 7 + (innerW - drawW) / 2
-  const offY = box.y + pad + 14 + (innerH - drawH) / 2
-
-  const proj = (lat: number, lng: number): [number, number] => [
-    offX + (lng - minLng) * cosLat * scale,
-    offY + (maxLat - lat) * scale, // 纬度高 → y 小
-  ]
-
-  // 路径
-  const step = Math.max(1, Math.floor(trackSamples.length / 200))
+  const { proj, path } = trackProjection(trackSamples, box.x + pad + 7, box.y + pad + 14, box.w - pad * 2 - 14, box.h - pad * 2 - 14)
   ctx.save()
   ctx.strokeStyle = skin.textColor   // 用主文字色，更显眼
   ctx.lineWidth = 2.5
   ctx.lineJoin = 'round'
   if (skin.textShadow) { ctx.shadowColor = skin.textShadow; ctx.shadowBlur = 6 }
-  ctx.beginPath()
-  for (let i = 0; i < trackSamples.length; i += step) {
-    const [x, y] = proj(trackSamples[i].lat, trackSamples[i].lng)
-    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y)
-  }
-  ctx.closePath()
-  ctx.stroke()
+  ctx.stroke(path)
   ctx.restore()
 
   // 终点线
@@ -721,14 +667,12 @@ export function drawFixedWidthText(
 }
 
 function formatLap(s: number): string {
-  if (!s || s <= 0) return '--'
-  const m = Math.floor(s / 60)
-  const sec = s - m * 60
-  return `${m}:${sec.toFixed(2).padStart(5, '0')}`
+  return lapClock(s)
 }
 
 function formatDelta(s: number): string {
-  if (!s) return '--'
+  if (!Number.isFinite(s)) return '--'
+  if (s === 0) return '0.00'
   const sign = s > 0 ? '+' : '−'
   return `${sign}${Math.abs(s).toFixed(2)}`
 }

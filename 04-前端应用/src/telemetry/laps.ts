@@ -1,4 +1,3 @@
-import { useMemo } from 'react'
 import { LapInfo, Sample } from '../types'
 
 /**
@@ -59,32 +58,6 @@ export function deriveLaps(samples: Sample[]) {
   return { laps, bestLap }
 }
 
-const EMPTY_SAMPLES: Sample[] = []
-
-export function useLaps(samples: Sample[] = EMPTY_SAMPLES, playheadT: number) {
-  const derived = useMemo(() => deriveLaps(samples), [samples])
-  return useMemo(() => {
-    const index = derived.laps.findIndex(l => playheadT >= l.startT && playheadT < l.endT)
-    if (index < 0) return { ...derived, baseLaps: derived.laps, currentLap: null }
-    const laps = derived.laps.map((lap, i) => i === index ? { ...lap, isCurrent: true } : lap)
-    return { laps, baseLaps: derived.laps, bestLap: derived.bestLap?.lapNum === laps[index].lapNum ? laps[index] : derived.bestLap, currentLap: laps[index] }
-  }, [derived, playheadT])
-}
-
-/**
- * 二分找最近 sample（圈号判定等场景用，不做插值）
- */
-export function findSampleNear(samples: Sample[], t: number): Sample | null {
-  if (samples.length === 0) return null
-  let lo = 0, hi = samples.length - 1
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1
-    if (samples[mid].t < t) lo = mid + 1
-    else hi = mid
-  }
-  return samples[lo]
-}
-
 /**
  * 在两个相邻 sample 之间按时间线性插值，让数字按视频帧率平滑过渡而不是 10Hz 跳变。
  * heading 用最短角差插值；圈号 / 标志位等离散字段不插值（取左侧 sample）。
@@ -138,7 +111,7 @@ export function interpolateSampleAt(samples: Sample[], t: number): Sample | null
       : a.lapTimeInLap,
     bestTime: a.bestTime,
     lastCompare: lerpOpt(a.lastCompare, b.lastCompare),
-    bestCompare: lerpOpt(a.bestCompare, b.bestCompare),
+    bestCompare: a.lapNum === b.lapNum ? lerpOpt(a.bestCompare, b.bestCompare) : a.bestCompare,
     accuracy: lerpOpt(a.accuracy, b.accuracy),
     brake: a.brake,
     accRaw: lerpOpt(a.accRaw, b.accRaw),

@@ -8,22 +8,28 @@
  */
 import { minimalTheme } from './builtin/minimal'
 import { studioThemes } from './studio/themes'
-import { cleanThemes } from './studio/clean'
+import { collection } from './studio/collection'
 import { customTheme, customNoLapTheme } from './builtin/custom'
 import type { Theme } from './types'
 
 export const THEMES: Theme[] = [
   minimalTheme,
-  ...cleanThemes,
+  ...collection,
   ...studioThemes,
   customTheme,
   customNoLapTheme,
 ]
 
+export const descriptions: Record<string, string> = {
+    minimal: '速度、圈榜与 G 值', apex: '蓝白赛事转播', chrono: '琥珀机械仪表', air: '薄荷绿无框底栏',
+    endurance: '侧边计时与速度曲线', slipstream: '荧光速度刻度', heritage: '复古赛车计时牌',
+    custom: '组合仪表和弯道速度', 'custom-no-lap': '组合仪表与线路',
+}
+
 export const DEFAULT_THEME_ID = 'minimal'
 
 export function getTheme(id: string): Theme {
-  const legacy: Record<string, string> = { neon: 'slipstream', f1: 'apex', jdm: 'roadbook', race: 'chrono' }
+  const legacy: Record<string, string> = { neon: 'slipstream', f1: 'apex', jdm: 'endurance', race: 'chrono', roadbook: 'endurance', azure: 'apex', mint: 'air', coral: 'heritage' }
   return THEMES.find(t => t.id === (legacy[id] ?? id)) ?? THEMES[0]
 }
 

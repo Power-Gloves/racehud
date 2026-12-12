@@ -2,23 +2,32 @@ import { StreamTarget } from 'mediabunny'
 
 /** 输出到浏览器私有磁盘，不在 JS 堆内累积完整视频。 */
 export async function createDiskOutput(destination?: FileSystemFileHandle) {
-  if (!navigator.storage?.getDirectory) throw new Error('当前浏览器不支持磁盘流式导出，请使用新版 Chrome 或 Edge')
-  const root = await navigator.storage.getDirectory()
+  if (!destination && !navigator.storage?.getDirectory) throw new Error('当前浏览器不支持磁盘流式导出，请使用新版 Chrome 或 Edge')
+  const root = destination ? null : await navigator.storage.getDirectory()
   const name = `racehud-export-${crypto.randomUUID()}.mp4`
-  const handle = destination ?? await root.getFileHandle(name, { create: true })
+  const handle = destination ?? await root!.getFileHandle(name, { create: true })
   let writable: FileSystemWritableFileStream
   try { writable = await handle.createWritable() }
-  catch (error) { if (!destination) await root.removeEntry(name).catch(() => {}); throw error }
+  catch (error) { if (!destination) await root!.removeEntry(name).catch(() => {}); throw error }
   let closed = false
   const target = new StreamTarget(new WritableStream({
-    async write(chunk) { await writable.write(chunk) },
+    // 小块顺序写，等上一次写完再创建下一个浏览器文件通道。
+    async write(chunk) {
+      try {
+        await writable.write(chunk)
+      } catch (error) {
+        if (error instanceof Error && /data.?pipe|out of memory/i.test(error.message))
+          throw new Error('浏览器无法创建文件写入通道，请释放系统内存、关闭其他导出任务，使用普通窗口重试')
+        throw error
+      }
+    },
     // 成功才提交目标文件；取消时保留原文件内容。
     async close() {},
     async abort() { if (!closed) { await writable.abort(); closed = true } },
-  }), { chunked: true, chunkSize: 2 * 1024 * 1024 })
+  }), { chunked: true, chunkSize: 512 * 1024 })
   async function remove() {
     if (!closed) { await writable.abort().catch(() => {}); closed = true }
-    if (!destination) await root.removeEntry(name).catch(() => {})
+    if (!destination) await root!.removeEntry(name).catch(() => {})
   }
   return { target, remove, async finish() {
     await writable.close(); closed = true

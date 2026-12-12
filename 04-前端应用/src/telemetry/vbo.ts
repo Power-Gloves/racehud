@@ -23,7 +23,10 @@ export function parseVbo(text: string): ParsedVbo {
   if (!sections['data']) throw new Error('VBO 缺少 [data] 段')
   if (!sections['column names']) throw new Error('VBO 缺少 [column names] 段')
 
-  const columns = sections['column names'][0].trim().split(/\s+/)
+  const columns = (sections['column names'][0] ?? '').trim().toLowerCase().split(/\s+/)
+  const gate = sections.laptiming?.find(l => /^\s*start\s/i.test(l))?.trim().split(/\s+/).slice(1, 5).map(Number)
+  const fileLine = gate?.length === 4 && gate.every((n, i) => Number.isFinite(n) && Math.abs(n) <= (i % 2 ? 90 : 180) * 60)
+    ? { a: { lat: gate[1] / 60, lng: -gate[0] / 60 }, b: { lat: gate[3] / 60, lng: -gate[2] / 60 } } : undefined
 
   // 从 [comments] 解析 UTC 起始日期
   let startDateUtc: number | null = null
@@ -52,22 +55,31 @@ export function parseVbo(text: string): ParsedVbo {
     height: columns.indexOf('height'),
   }
 
+  if ([idx.time, idx.lat, idx.lng, idx.speed].some(i => i < 0)) throw new Error('VBO 缺少时间、经纬度或速度列')
+  let day = 0
   const raw: Sample[] = []
   for (const line of sections['data']) {
     const parts = line.trim().split(/\s+/)
     if (parts.length < columns.length) continue
-    const t = parseVboTime(parts[idx.time], startDateUtc)
+    let t = parseVboTime(parts[idx.time], startDateUtc)
     if (t === null) continue
-    const latMin = parseFloat(parts[idx.lat])
-    const lngMin = parseFloat(parts[idx.lng])
+    t += day
+    const prev = raw[raw.length - 1]
+    if (prev && prev.t - t > 43200000) { day += 86400000; t += 86400000 }
+    if (prev && t === prev.t) continue
+    if (prev && t < prev.t) throw new Error('VBO 时间倒退，请检查数据顺序')
+    const latMin = Number(parts[idx.lat])
+    const lngMin = Number(parts[idx.lng])
+    const speed = Number(parts[idx.speed])
+    if (![latMin, lngMin, speed].every(Number.isFinite) || Math.abs(latMin) > 5400 || Math.abs(lngMin) > 10800) throw new Error('VBO 经纬度或速度无效')
     raw.push({
       t,
       lat: latMin / 60,
       lng: -lngMin / 60, // VBO west=positive，取反
-      speed: parseFloat(parts[idx.speed]),
-      heading: parseFloat(parts[idx.heading]),
-      altitude: parseFloat(parts[idx.height]),
-      sats: parseInt(parts[idx.sats], 10),
+      speed,
+      heading: Number.isFinite(+parts[idx.heading]) ? +parts[idx.heading] % 360 : 0,
+      altitude: Number(parts[idx.height]) || 0,
+      sats: parseInt(parts[idx.sats], 10) || 0,
       acceleration: 0, gLong: 0, gLat: 0, distance: 0,
     })
   }
@@ -82,7 +94,7 @@ export function parseVbo(text: string): ParsedVbo {
       startTime: raw[0].t,
       endTime: raw[raw.length - 1].t,
       duration: raw[raw.length - 1].t - raw[0].t,
-      model,
+      model, fileLine,
       source,
       columns,
       sampleRate,
@@ -96,6 +108,7 @@ function parseVboTime(s: string, baseDateUtc: number | null): number | null {
   const m = s.match(/^(\d{2})(\d{2})(\d{2})(?:\.(\d+))?$/)
   if (!m) return null
   const [, hh, mm, ss, frac] = m
+  if (+hh > 23 || +mm > 59 || +ss > 59) return null
   const ms = frac ? parseInt((frac + '000').slice(0, 3), 10) : 0
   const dayMs = (+hh) * 3600000 + (+mm) * 60000 + (+ss) * 1000 + ms
   if (baseDateUtc !== null) {

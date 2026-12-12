@@ -1,3 +1,5 @@
+import { trackProjection, stats, cornerAt } from '../stats'
+import { lapClock } from '../../telemetry/session'
 /**
  * 主题：自定义（基于赛车游戏HUD设计）
  *
@@ -89,66 +91,17 @@ function drawCustomMiniMap(
   // 不绘制背景卡片
   const pad = skin.padding ?? 8
 
-  // 选单圈底图：找点数最接近中位数的圈
-  const counts = new Map<number, number>()
-  for (const s of frame.samples) {
-    if (s.lapNum != null && s.lapNum > 0) counts.set(s.lapNum, (counts.get(s.lapNum) ?? 0) + 1)
-  }
-  let trackSamples = frame.samples
-  if (counts.size > 0) {
-    const sorted = [...counts.values()].sort((a, b) => a - b)
-    const median = sorted[Math.floor(sorted.length / 2)]
-    let bestLapNum: number | undefined
-    let bestDiff = Infinity
-    for (const [num, c] of counts) {
-      const diff = Math.abs(c - median)
-      if (diff < bestDiff) { bestDiff = diff; bestLapNum = num }
-    }
-    const filtered = frame.samples.filter(s => s.lapNum === bestLapNum)
-    if (filtered.length > 10) trackSamples = filtered
-  }
+  const trackSamples = stats(frame.samples).track
   if (trackSamples.length < 2) return
 
-  // 经纬度范围 + cosLat 校正
-  let minLat = Infinity, maxLat = -Infinity, minLng = Infinity, maxLng = -Infinity
-  for (const s of trackSamples) {
-    if (s.lat < minLat) minLat = s.lat
-    if (s.lat > maxLat) maxLat = s.lat
-    if (s.lng < minLng) minLng = s.lng
-    if (s.lng > maxLng) maxLng = s.lng
-  }
-  const midLat = (minLat + maxLat) / 2
-  const cosLat = Math.cos(midLat * Math.PI / 180)
-  const wMeters = (maxLng - minLng) * cosLat || 1e-9
-  const hMeters = (maxLat - minLat) || 1e-9
-  const innerW = box.w - pad * 2
-  const innerH = box.h - pad * 2
-  const scale = Math.min(innerW / wMeters, innerH / hMeters)
-  const drawW = wMeters * scale
-  const drawH = hMeters * scale
-  const offX = box.x + pad + (innerW - drawW) / 2
-  const offY = box.y + pad + (innerH - drawH) / 2
-
-  const proj = (lat: number, lng: number): [number, number] => [
-    offX + (lng - minLng) * cosLat * scale,
-    offY + (maxLat - lat) * scale,
-  ]
-
-  // 路径（白色）
-  const step = Math.max(1, Math.floor(trackSamples.length / 200))
+  const { proj, path } = trackProjection(trackSamples, box.x + pad, box.y + pad, box.w - pad * 2, box.h - pad * 2)
   ctx.save()
   ctx.strokeStyle = skin.goodColor || '#ffffff'
   ctx.lineWidth = 6  // 从4改为6
   ctx.lineJoin = 'round'
   ctx.lineCap = 'round'  // 添加圆角端点
   if (skin.textShadow) { ctx.shadowColor = skin.textShadow; ctx.shadowBlur = 6 }
-  ctx.beginPath()
-  for (let i = 0; i < trackSamples.length; i += step) {
-    const [x, y] = proj(trackSamples[i].lat, trackSamples[i].lng)
-    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y)
-  }
-  ctx.closePath()
-  ctx.stroke()
+  ctx.stroke(path)
   ctx.restore()
 
   // 绘制终点线（方格旗样式 - 棋盘格）
@@ -168,7 +121,7 @@ function drawCustomMiniMap(
     // 方格旗参数
     const checkSize = 6      // 每个方格的边长
     const flagWidth = 12     // 旗帜宽度(垂直于线段方向)
-    const numChecksAlong = Math.ceil(len / checkSize)
+    const numChecksAlong = Math.min(120, Math.ceil(len / checkSize))
     const numChecksAcross = Math.ceil(flagWidth / checkSize)
     
     // 绘制棋盘格
@@ -207,23 +160,6 @@ function drawCustomMiniMap(
     ctx.restore()
   }
 
-  // 绘制刹车点标记（红色圆点） - 暂时禁用，后续优化
-  // ctx.save()
-  // for (const bp of brakePoints) {
-  //   const [bx, by] = proj(bp.lat, bp.lng)
-  //   ctx.beginPath()
-  //   ctx.arc(bx, by, 8, 0, 2 * Math.PI)
-  //   ctx.fillStyle = 'rgba(244, 67, 54, 0.5)'
-  //   ctx.fill()
-  //   ctx.beginPath()
-  //   ctx.arc(bx, by, 4, 0, 2 * Math.PI)
-  //   ctx.fillStyle = '#f44336'
-  //   ctx.shadowColor = '#f44336'
-  //   ctx.shadowBlur = 6
-  //   ctx.fill()
-  // }
-  // ctx.restore()
-
   // 当前位置点（青色）- 最后绘制，确保在最上层
   if (frame.current) {
     const [cx, cy] = proj(frame.current.lat, frame.current.lng)
@@ -239,62 +175,8 @@ function drawCustomMiniMap(
   // 不绘制 TRACK 标签
 }
 
-// 存储上一次的圈号,用于检测圈数变化触发动画
-let lastLapNum = 0
-let scrollAnimStartTime = 0
-const SCROLL_DURATION = 500 // 滚动动画持续500ms
+const SCROLL_DURATION = 500
 
-// G力极值追踪（用于渐消失尾迹效果）
-interface GTrail {
-  x: number
-  y: number
-  timestamp: number
-  type: 'left' | 'right' | 'accel' | 'brake'
-  gValue: number
-}
-
-const gTrails: GTrail[] = [] // 存储所有极值痕迹
-const TRAIL_FADE_DURATION = 2000 // 痕迹2秒后完全消失
-const MAX_TRAILS_PER_TYPE = 5 // 每个方向最多保留5个痕迹
-
-// 每个方向的当前圈极值
-let currentLapMaxLeft = 0
-let currentLapMaxRight = 0
-let currentLapMaxAccel = 0
-let currentLapMaxBrake = 0
-// let lastGLat = 0  // 未使用，注释掉
-// let lastGLong = 0  // 未使用，注释掉
-let lastRecordedLapNum = 0
-
-// 弯道速度记录
-interface CornerSpeed {
-  maxSpeed: number  // 入弯前最高速度
-  minSpeed: number  // 弯中最低速度
-  timestamp: number // 出弯时间戳
-  isActive: boolean // 是否还在弯道中
-  brakePoint?: { lat: number, lng: number } // 刹车点位置
-}
-
-let currentCorner: CornerSpeed | null = null
-let lastCornerDisplay: CornerSpeed | null = null
-const CORNER_DISPLAY_DURATION = 3000 // 出弯后显示3秒
-const CORNER_G_THRESHOLD = 0.8 // 横向G力阈值
-const SPEED_DROP_RATE_THRESHOLD = -8 // 速度下降率阈值 (km/h/s)，负值表示减速
-const CORNER_MIN_DURATION = 1000 // 弯道最短持续时间1秒
-const CORNER_SPEED_DROP = 15 // 总速度下降阈值（km/h）
-let inBrakingPhase = false // 是否在刹车阶段
-let inCornerState = false
-let cornerStartTime = 0
-let brakingStartSpeed = 0
-let lastSpeed = 0
-let lastSpeedTime = 0
-let recentSpeedHistory: Array<{speed: number, time: number}> = [] // 速度历史
-const SPEED_HISTORY_DURATION = 5000
-
-// 存储当前圈的所有刹车点
-let brakePoints: Array<{ lat: number, lng: number, timestamp: number }> = []
-
-/** 自定义圈速列表绘制（完全按照设计图） */
 function drawCustomLapList(
   ctx: CanvasRenderingContext2D,
   box: Box,
@@ -316,25 +198,12 @@ function drawCustomLapList(
   const valid = frame.laps.filter(l => l.lapNum > 0 && l.lapTime > 0)
   if (valid.length === 0) return
   
-  // 找到最快圈和当前圈
-  // 注意: 最快圈应该只从已完成的圈中选择,排除当前正在跑的圈
-  const completedLapsForBest = valid.filter(l => !l.isCurrent && l.lapTime > 0)
-  const bestLap = completedLapsForBest.length > 0 
-    ? completedLapsForBest.reduce((best, lap) => lap.lapTime < best.lapTime ? lap : best)
-    : null
-  const currentLap = frame.currentLap
-  
-  // 检测圈数变化,触发滚动动画
-  const currentLapNum = frame.current?.lapNum ?? 0
-  if (currentLapNum > lastLapNum && lastLapNum > 0) {
-    scrollAnimStartTime = frame.playheadT
-  }
-  lastLapNum = currentLapNum
-  
-  // 计算滚动偏移
+  const { bestLap, currentLap } = frame
+  const currentLapNum = currentLap?.lapNum ?? 0
+  const scrollAnimStartTime = currentLapNum > 1 ? currentLap!.startT : -Infinity
   let scrollOffset = 0
   const elapsed = frame.playheadT - scrollAnimStartTime
-  if (elapsed < SCROLL_DURATION) {
+  if (elapsed >= 0 && elapsed < SCROLL_DURATION) {
     // 使用缓动函数: easeOutCubic
     const progress = elapsed / SCROLL_DURATION
     const eased = 1 - Math.pow(1 - progress, 3)
@@ -345,7 +214,7 @@ function drawCustomLapList(
   
   // ===== 顶部：LAP | 秒差胶囊 | TIME =====
   const headerY = box.y + pad
-  const capsuleHeight = 18  // 从22改为18,更扁
+  const capsuleHeight = 22  // 从22改为18,更扁
   const capsuleWidth = box.w - pad * 2 - 120  // 从160改为120,胶囊更宽
   const capsuleX = box.x + pad + 60  // 从80改为60
   const capsuleY = headerY
@@ -375,8 +244,8 @@ function drawCustomLapList(
   ctx.restore()
   
   // 绘制秒差胶囊(水平仪样式 - 横向)
-  if (currentLap && frame.current) {
-    // 使用数据源的bestCompare(现在已经修复,总是和已完成圈的最快圈比较)
+  if (currentLap && frame.current && frame.current.bestCompare != null) {
+    // 使用会话计算的 GPS 秒差或设备读数
     const bestCompare = frame.current.bestCompare ?? 0
     const deltaText = (bestCompare >= 0 ? '+' : '') + bestCompare.toFixed(2) + 's'
     
@@ -510,10 +379,7 @@ function drawCustomLapList(
 
 /** 格式化圈速时间 */
 function formatLapTime(seconds: number): string {
-  const min = Math.floor(seconds / 60)
-  const sec = Math.floor(seconds % 60)
-  const ms = Math.floor((seconds % 1) * 1000)
-  return `${min}'${sec.toString().padStart(2, '0')}"${ms.toString().padStart(3, '0')}`
+  return lapClock(seconds, 3).replace(':', "'").replace('.', '"')
 }
 
 /** 自定义速度表 + G力球组合（从8点钟到2点钟的弧线） */
@@ -527,32 +393,8 @@ function drawCustomSpeedGauge(
   const speed = frame.current?.speed ?? 0
   const gLong = frame.current?.gLong ?? 0  // 纵向G力
   const gLat = frame.current?.gLat ?? 0    // 横向G力
-  const currentLapNum = frame.current?.lapNum ?? 0
   const currentTime = frame.playheadT
-  
-  // 弯道检测：基于速度变化率和横向G力
-  detectCornerAndRecordSpeed(speed, gLat, currentTime, currentLapNum, frame.current?.lat ?? 0, frame.current?.lng ?? 0)
-  
-  // 检测圈数变化,重置当前圈极值和刹车点
-  if (currentLapNum !== lastRecordedLapNum && lastRecordedLapNum > 0) {
-    currentLapMaxLeft = 0
-    currentLapMaxRight = 0
-    currentLapMaxAccel = 0
-    currentLapMaxBrake = 0
-    brakePoints = [] // 新圈清空刹车点
-  }
-  lastRecordedLapNum = currentLapNum
-  
-  // 计算最高和最低速度
-  let maxSpd = 0
-  let minSpd = Infinity
-  for (const s of frame.samples) {
-    if (s.speed > maxSpd) maxSpd = s.speed
-    if (s.speed < minSpd && s.speed > 0) minSpd = s.speed
-  }
-  if (maxSpd < 1) maxSpd = 120
-  if (minSpd === Infinity) minSpd = 0
-  
+  const maxSpd = stats(frame.samples).top
   const ratio = Math.max(0, Math.min(1, speed / maxSpd))
 
   // 不绘制背景卡片，保持透明
@@ -645,47 +487,6 @@ function drawCustomSpeedGauge(
   const gLatNorm = -gLat / MAX_G  // 横向G力（反向）
   const gLongNorm = -gLong / MAX_G // 纵向G力（反向）
   
-  // 检测极值 - 不再添加痕迹
-  // const THRESHOLD = 0.1 // 极值变化阈值（避免抖动）
-  
-  // // 左转极值（gLat为负，球往右）
-  // if (gLat < 0 && Math.abs(gLat) > currentLapMaxLeft + THRESHOLD) {
-  //   currentLapMaxLeft = Math.abs(gLat)
-  //   const trailX = cx + gLatNorm * gBallR * 0.8
-  //   const trailY = cy + gLongNorm * gBallR * 0.8
-  //   addGTrail(trailX, trailY, currentTime, 'left', Math.abs(gLat))
-  // }
-  
-  // // 右转极值（gLat为正，球往左）
-  // if (gLat > 0 && Math.abs(gLat) > currentLapMaxRight + THRESHOLD) {
-  //   currentLapMaxRight = Math.abs(gLat)
-  //   const trailX = cx + gLatNorm * gBallR * 0.8
-  //   const trailY = cy + gLongNorm * gBallR * 0.8
-  //   addGTrail(trailX, trailY, currentTime, 'right', Math.abs(gLat))
-  // }
-  
-  // // 加速极值（gLong为负）
-  // if (gLong < 0 && Math.abs(gLong) > currentLapMaxAccel + THRESHOLD) {
-  //   currentLapMaxAccel = Math.abs(gLong)
-  //   const trailX = cx + gLatNorm * gBallR * 0.8
-  //   const trailY = cy + gLongNorm * gBallR * 0.8
-  //   addGTrail(trailX, trailY, currentTime, 'accel', Math.abs(gLong))
-  // }
-  
-  // // 刹车极值（gLong为正）
-  // if (gLong > 0 && Math.abs(gLong) > currentLapMaxBrake + THRESHOLD) {
-  //   currentLapMaxBrake = Math.abs(gLong)
-  //   const trailX = cx + gLatNorm * gBallR * 0.8
-  //   const trailY = cy + gLongNorm * gBallR * 0.8
-  //   addGTrail(trailX, trailY, currentTime, 'brake', Math.abs(gLong))
-  // }
-  
-  // lastGLat = gLat  // 未使用，注释掉
-  // lastGLong = gLong  // 未使用，注释掉
-  
-  // 绘制渐消失的极值痕迹 - 已禁用
-  // drawGTrails(ctx, currentTime)
-
   // G力点（青色双层圆圈）- 在痕迹之上绘制
   const dotX = cx + gLatNorm * gBallR * 0.8
   const dotY = cy + gLongNorm * gBallR * 0.8
@@ -770,7 +571,7 @@ function drawCustomSpeedGauge(
   if (skin.textShadow) { ctx.shadowColor = skin.textShadow; ctx.shadowBlur = 6 }
   // 给数字预留固定宽度（3位数的空间）
   const numberX = speedX + numFontSize * 2  // 固定位置
-  ctx.fillText(String(Math.round(speed)), numberX, speedY)
+  ctx.fillText(String(Math.round(speed * (frame.unit === 'mph' ? .621371 : 1))), numberX, speedY)
   ctx.restore()
 
   // 单位（数字右侧固定位置）
@@ -809,7 +610,7 @@ function drawCustomSpeedGauge(
   ctx.textAlign = 'center'
   ctx.textBaseline = 'top'
   if (skin.textShadow) { ctx.shadowColor = skin.textShadow; ctx.shadowBlur = 4 }
-  ctx.fillText(String(Math.round(maxSpd)), maxX, maxY)
+  ctx.fillText(String(Math.round(maxSpd * (frame.unit === 'mph' ? .621371 : 1))), maxX, maxY)
   ctx.restore()
   
   // 绘制弯道速度标签（右侧）
@@ -860,180 +661,6 @@ export const customNoLapTheme: Theme = {
   },
 }
 
-/** 添加G力痕迹 */
-function addGTrail(x: number, y: number, timestamp: number, type: GTrail['type'], gValue: number) {
-  // 检查是否与最近的同类型痕迹距离太近（避免重复）
-  const MIN_DISTANCE = 5
-  const recentSameType = gTrails.filter(t => t.type === type && timestamp - t.timestamp < 500)
-  for (const t of recentSameType) {
-    const dist = Math.hypot(x - t.x, y - t.y)
-    if (dist < MIN_DISTANCE) return // 距离太近，不添加
-  }
-  
-  gTrails.push({ x, y, timestamp, type, gValue })
-  
-  // 限制每个类型的痕迹数量
-  const sameTypeTrails = gTrails.filter(t => t.type === type)
-  if (sameTypeTrails.length > MAX_TRAILS_PER_TYPE) {
-    const oldestIndex = gTrails.indexOf(sameTypeTrails[0])
-    if (oldestIndex >= 0) gTrails.splice(oldestIndex, 1)
-  }
-}
-
-/** 绘制所有G力痕迹（渐消失效果） */
-function drawGTrails(ctx: CanvasRenderingContext2D, currentTime: number) {
-  // 清理过期的痕迹
-  for (let i = gTrails.length - 1; i >= 0; i--) {
-    if (currentTime - gTrails[i].timestamp > TRAIL_FADE_DURATION) {
-      gTrails.splice(i, 1)
-    }
-  }
-  
-  // 绘制痕迹
-  const colors = {
-    left: '#ff6b9d',    // 粉红（左转）
-    right: '#4dabf7',   // 蓝色（右转）
-    accel: '#51cf66',   // 绿色（加速）
-    brake: '#ff8787',   // 红色（刹车）
-  }
-  
-  for (const trail of gTrails) {
-    const age = currentTime - trail.timestamp
-    const fadeProgress = age / TRAIL_FADE_DURATION
-    const opacity = 1 - fadeProgress
-    
-    if (opacity <= 0) continue
-    
-    const baseColor = colors[trail.type]
-    
-    // 绘制外圈（大圆，更透明）
-    ctx.save()
-    ctx.globalAlpha = opacity * 0.3
-    ctx.beginPath()
-    ctx.arc(trail.x, trail.y, 12, 0, 2 * Math.PI)
-    ctx.fillStyle = baseColor
-    ctx.fill()
-    ctx.restore()
-    
-    // 绘制内圈（小圆，更实）
-    ctx.save()
-    ctx.globalAlpha = opacity * 0.6
-    ctx.beginPath()
-    ctx.arc(trail.x, trail.y, 6, 0, 2 * Math.PI)
-    ctx.fillStyle = baseColor
-    ctx.fill()
-    ctx.restore()
-    
-    // 中心点
-    ctx.save()
-    ctx.globalAlpha = opacity
-    ctx.beginPath()
-    ctx.arc(trail.x, trail.y, 2, 0, 2 * Math.PI)
-    ctx.fillStyle = '#ffffff'
-    ctx.fill()
-    ctx.restore()
-  }
-}
-
-/** 弯道检测：基于速度变化率（更可靠） */
-function detectCornerAndRecordSpeed(speed: number, gLat: number, currentTime: number, _lapNum: number, lat: number, lng: number) {
-  // 维护速度历史
-  recentSpeedHistory.push({ speed, time: currentTime })
-  recentSpeedHistory = recentSpeedHistory.filter(h => currentTime - h.time < SPEED_HISTORY_DURATION)
-  
-  // 计算速度变化率（加速度）
-  let speedDropRate = 0
-  if (lastSpeedTime > 0) {
-    const timeDiff = (currentTime - lastSpeedTime) / 1000 // 转换为秒
-    if (timeDiff > 0) {
-      speedDropRate = (speed - lastSpeed) / timeDiff // km/h/s
-    }
-  }
-  lastSpeed = speed
-  lastSpeedTime = currentTime
-  
-  const isHighG = Math.abs(gLat) > CORNER_G_THRESHOLD
-  const isBraking = speedDropRate < SPEED_DROP_RATE_THRESHOLD // 速度快速下降
-  const isAccelerating = speedDropRate > 3 // 速度开始回升（出弯信号）
-  
-  // 状态机
-  if (isBraking && !inBrakingPhase) {
-    // 检测到刹车开始（速度开始快速下降）- 只在这一刻记录刹车点
-    inBrakingPhase = true
-    brakingStartSpeed = speed
-    
-    // 记录刹车点位置（只记录一次，刹车开始的位置）
-    brakePoints.push({ lat, lng, timestamp: currentTime })
-    
-    // 从最近2秒的速度历史中找最高速度（刹车前的最高速度）
-    const recent2sec = recentSpeedHistory.filter(h => currentTime - h.time < 2000)
-    const maxSpeed = recent2sec.length > 0 
-      ? Math.max(...recent2sec.map(h => h.speed))
-      : speed
-    
-    // 如果同时有横向G力，说明是刹车入弯
-    if (isHighG) {
-      inCornerState = true
-      cornerStartTime = currentTime
-      currentCorner = {
-        maxSpeed: maxSpeed,
-        minSpeed: speed,
-        timestamp: currentTime,
-        isActive: true,
-        brakePoint: { lat, lng } // 记录刹车点
-      }
-    }
-  }
-  
-  if (inBrakingPhase) {
-    // 在刹车/过弯阶段
-    if (isHighG && !inCornerState) {
-      // 刹车后开始转向，进入弯道
-      inCornerState = true
-      cornerStartTime = currentTime
-      
-      const recent2sec = recentSpeedHistory.filter(h => currentTime - h.time < 2000)
-      const maxSpeed = recent2sec.length > 0 
-        ? Math.max(...recent2sec.map(h => h.speed))
-        : brakingStartSpeed
-      
-      currentCorner = {
-        maxSpeed: maxSpeed,
-        minSpeed: speed,
-        timestamp: currentTime,
-        isActive: true,
-        brakePoint: brakePoints.length > 0 ? brakePoints[brakePoints.length - 1] : { lat, lng }
-      }
-    }
-    
-    if (inCornerState && currentCorner) {
-      // 更新弯中最低速度
-      if (speed < currentCorner.minSpeed) {
-        currentCorner.minSpeed = speed
-      }
-    }
-    
-    // 检测出弯：速度开始回升 + G力降低
-    if (isAccelerating && !isHighG && inCornerState && currentCorner) {
-      const cornerDuration = currentTime - cornerStartTime
-      const speedDrop = currentCorner.maxSpeed - currentCorner.minSpeed
-      
-      // 判断是否为有效的刹车弯道
-      if (cornerDuration > CORNER_MIN_DURATION && speedDrop > CORNER_SPEED_DROP) {
-        // 有效弯道，标记为完成（isActive = false）
-        currentCorner.isActive = false
-        currentCorner.timestamp = currentTime
-        lastCornerDisplay = { ...currentCorner }
-      }
-      
-      // 重置状态
-      inBrakingPhase = false
-      inCornerState = false
-      currentCorner = null
-    }
-  }
-}
-
 /** 绘制弯道速度标签 */
 function drawCornerSpeedLabels(
   ctx: CanvasRenderingContext2D,
@@ -1043,32 +670,9 @@ function drawCornerSpeedLabels(
   frame: HudFrame,
   currentTime: number
 ) {
-  // 只显示已完成的弯道数据（出弯后）
-  // 弯道进行中（currentCorner.isActive）不显示
-  let displayData: CornerSpeed | null = null
-  let opacity = 1
-  
-  if (lastCornerDisplay && !lastCornerDisplay.isActive) {
-    // 只显示已完成的弯道（isActive = false）
-    const elapsed = currentTime - lastCornerDisplay.timestamp
-    if (elapsed < CORNER_DISPLAY_DURATION) {
-      displayData = lastCornerDisplay
-      
-      // 动画效果：稳定显示，最后1秒渐隐
-      const fadeStartTime = CORNER_DISPLAY_DURATION - 1000
-      if (elapsed > fadeStartTime) {
-        // 渐隐效果（最后1秒）
-        opacity = 1 - ((elapsed - fadeStartTime) / 1000)
-      } else {
-        opacity = 1
-      }
-    } else {
-      lastCornerDisplay = null
-    }
-  }
-  
-  if (!displayData) return
-  
+  const displayData = cornerAt(frame.samples, currentTime)
+  if (!displayData || currentTime - displayData.timestamp >= 3000) return
+  const opacity = Math.min(1, (3000 - currentTime + displayData.timestamp) / 1000)
   // 标签位置：速度表右侧（往右移避免遮挡G球）
   const labelX = cx + r * 1.5  // 从1.2改为1.5，往右移
   const labelW = r * 2.2
@@ -1099,7 +703,7 @@ function drawCornerSpeedLabels(
   ctx.font = `700 ${speedFontSize}px "Arial", sans-serif`
   ctx.textAlign = 'right'
   const unit = frame.unit === 'mph' ? 'mph' : 'km/h'
-  ctx.fillText(`${Math.round(displayData.maxSpeed)}${unit}`, labelX + labelW - labelH * 0.3, maxLabelY + labelH * 0.5)
+  ctx.fillText(`${Math.round(displayData.maxSpeed * (frame.unit === 'mph' ? .621371 : 1))}${unit}`, labelX + labelW - labelH * 0.3, maxLabelY + labelH * 0.5)
   
   // 下方：红色/橙色 Min Speed 标签
   ctx.fillStyle = 'rgba(255, 87, 34, 0.9)'  // 橙红色
@@ -1116,7 +720,7 @@ function drawCornerSpeedLabels(
   // 速度数字（右侧）
   ctx.font = `700 ${speedFontSize}px "Arial", sans-serif`
   ctx.textAlign = 'right'
-  ctx.fillText(`${Math.round(displayData.minSpeed)}${unit}`, labelX + labelW - labelH * 0.3, minLabelY + labelH * 0.5)
+  ctx.fillText(`${Math.round(displayData.minSpeed * (frame.unit === 'mph' ? .621371 : 1))}${unit}`, labelX + labelW - labelH * 0.3, minLabelY + labelH * 0.5)
   
   ctx.restore()
 }

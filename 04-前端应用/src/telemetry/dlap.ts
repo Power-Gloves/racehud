@@ -87,6 +87,7 @@ export async function parseDlap(dlapBuffer: ArrayBuffer | Uint8Array): Promise<P
       model: jsonMeta?.deviceName || 'dragy',
       firmwareVersion: jsonMeta?.firmwareVersion?.replace(/\u0000/g, '') || null,
       source: 'dragy-dlap',
+      deltaSource: 'device',
       columns: ['userTime', 'time', 'speed', 'acc', 'alt', 'lat', 'lng',
         'distance', 'accuracy', 'satelliteNum', 'heading',
         'brake', 'lastCompare', 'bestCompare', 'bestTime', 'idx'],
@@ -125,13 +126,17 @@ function parseCsv(text: string, baseEpochMs: number): Sample[] {
       t = baseEpochMs + Math.round((userTime - firstUserTime) * 1000)
     }
 
+    const previous = samples[samples.length - 1]
+    if (previous && t === previous.t) continue
+    if (!Number.isFinite(t) || !Number.isFinite(userTime) || (previous && t < previous.t)) throw new Error('DLAP 时间无效或倒退，请检查记录')
+    if (![parts[2], parts[5], parts[6]].every(n => n.trim() !== "" && Number.isFinite(+n)) || Math.abs(+parts[5]) > 90 || Math.abs(+parts[6]) > 180) throw new Error('DLAP 坐标或速度无效')
     samples.push({
       t,
       lat: parseFloat(parts[5]),
       lng: parseFloat(parts[6]),
       speed: parseFloat(parts[2]),
-      heading: parseFloat(parts[10]) || 0,
-      altitude: parseFloat(parts[4]),
+      heading: Number.isFinite(+parts[10]) ? +parts[10] % 360 : 0,
+      altitude: Number.isFinite(+parts[4]) ? +parts[4] : 0,
       sats: parseInt(parts[9], 10) || 0,
       accuracy: parseFloat(parts[8]) || 0,
       brake: parseFloat(parts[11]) || 0,
@@ -140,7 +145,7 @@ function parseCsv(text: string, baseEpochMs: number): Sample[] {
       lapNum: parseInt(parts[15], 10) || 0,
       lapTimeInLap: userTime * 1000,
       lastCompare: parseFloat(parts[12]) || 0,
-      bestCompare: parseFloat(parts[13]) || 0,
+      bestCompare: Number.isFinite(parseFloat(parts[13])) ? parseFloat(parts[13]) : undefined,
       bestTime: parseFloat(parts[14]) || 0,
       acceleration: 0, gLong: 0, gLat: 0, distance: 0,
     })

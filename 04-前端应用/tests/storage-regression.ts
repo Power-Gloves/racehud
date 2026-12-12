@@ -5,7 +5,7 @@ import { createDiskOutput } from '../src/export/storage'
 
 // 实际 MP4 复用器连接模拟磁盘：验证写入早于 finalize，取消不提交目标文件。
 async function run() {
-  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { storage: { getDirectory: async () => ({}) } } })
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {} })
   if (!globalThis.crypto) Object.defineProperty(globalThis, 'crypto', { value: webcrypto })
   for (const scenario of ['success', 'cancel', 'failure']) {
     let bytes = 0, closed = false, aborted = false

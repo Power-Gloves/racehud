@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict'
-import { createElement } from 'react'
-import { renderToString } from 'react-dom/server'
-import { useLaps, interpolateSampleAt } from '../src/hooks/useLaps'
+import { interpolateSampleAt } from '../src/telemetry/laps'
 import { autoDetectLaps } from '../src/telemetry/autoLap'
 import { alignAccel } from '../src/telemetry/align'
 import { gpsToVideo, videoToGps, validateRange } from '../src/telemetry/time'
@@ -15,6 +13,12 @@ import { time, values } from '../src/themes/studio/graphics'
 import { previewFrame } from '../src/themes/studio/preview'
 import { getTheme, THEMES } from '../src/themes'
 
+import { videoLayout } from '../src/themes/layout'
+import { parseVbo } from '../src/telemetry/vbo'
+import { exportPlan } from '../src/export/plan'
+import { cornerAt } from '../src/themes/stats'
+import { createSession, lapClock } from '../src/telemetry/session'
+
 let failures = 0
 function test(name: string, fn: () => void) {
   try { fn(); console.log('通过：' + name) }
@@ -25,12 +29,10 @@ function sample(t: number, lapNum = 1, lapTimeInLap = t) {
 }
 test('圈结束应使用下一圈过线时刻，尾部残圈不能成为最佳圈', () => {
   const samples = [sample(0), sample(59900), sample(60000, 2, 0), sample(108000, 2, 48000)]
-  let result: ReturnType<typeof useLaps>
-  function Probe() { result = useLaps(samples, 59950); return null }
-  renderToString(createElement(Probe))
-  assert.equal(result!.laps[0].lapTime, 60)
-  assert.equal(result!.bestLap?.lapNum, 1)
-  assert.equal(result!.currentLap?.lapNum, 1)
+  const result = createSession({samples,meta:{...previewFrame.meta,startTime:0}}).at(59950)
+  assert.equal(result.laps[0].lapTime, 60)
+  assert.equal(result.bestLap?.lapNum, 1)
+  assert.equal(result.currentLap?.lapNum, 1)
 })
 test('高采样率低速轨迹也应检测到完整圈', () => {
   const samples = Array.from({ length: 1201 }, (_, i) => {
@@ -184,13 +186,92 @@ test('新主题圈时按播放时刻计算，毫秒进位和单位换算准确',
   assert.equal(values({...frame,current:{...sample(0),speed:Infinity,bestCompare:NaN}}).delta, '—')
   assert.equal(values({...frame,playheadT:100000}).elapsed, '00:59.750')
 })
-test('保留三个原主题，旧主题标识映射到新的布局', () => {
-  assert.equal(THEMES.length,12)
-  assert.equal(new Set(THEMES.map(t=>t.id)).size,12)
-  for(const id of ['minimal','custom','custom-no-lap'])assert.equal(getTheme(id).id,id)
-  assert.equal(getTheme('neon').id,'slipstream')
-  assert.equal(getTheme('f1').id,'apex')
-  assert.equal(getTheme('jdm').id,'roadbook')
-  assert.equal(getTheme('race').id,'chrono')
+test('新旧主题 ID 无重复，旧收藏能映射到可用布局', () => {
+  const ids = ['minimal','custom','custom-no-lap','slipstream','apex','chrono','air','endurance','heritage']
+  assert.deepEqual(THEMES.map(t => t.id).sort(), ids.sort())
+  for (const [id, target] of Object.entries({ neon:'slipstream', f1:'apex', jdm:'endurance', race:'chrono', roadbook:'endurance', azure:'apex', mint:'air', coral:'heritage' })) {
+    assert.equal(getTheme(id).id, target)
+  }
+  assert.equal(getTheme('不存在').id, 'minimal')
+})
+
+test('VBO 跨午夜保持间隔，忽略重复时间，拒绝倒退及越界坐标', () => {
+  const header = '[laptiming]\nStart -6840 1800 -6841 1800\n[column names]\ntime lat long velocity\n[data]\n'
+  const row = (t: string) => t + ' 1800 -6840 60\n'
+  const raw = parseVbo(header + row('235959.900') + row('000000.000') + row('000000.000') + row('000000.100'))
+  assert.equal(raw.meta.duration, 200)
+  assert.equal(raw.samples.length, 3)
+  assert.deepEqual(raw.meta.fileLine?.a, {lat:30, lng:114})
+  assert.throws(() => parseVbo(header + row('122000') + row('121959')), /倒退/)
+  assert.throws(() => parseVbo(header + row('122000') + '122001 6000 0 0'), /无效/)
+})
+
+test('文件线只统计穿过有限线段的同向过线，支持反序端点', () => {
+  const points = Array.from({length:1201}, (_,i) => {
+    const a = i * Math.PI / 200 - .5
+    return {...sample(i*50), lat:30+Math.sin(a)*.001,lng:114+Math.cos(a)*.001}
+  })
+  const a = {lat:30,lng:114.0009}, b = {lat:30,lng:114.0011}
+  for (const fileLine of [{a,b},{a:b,b:a}]) {
+    const result = autoDetectLaps(points, { fileLine })
+    assert.equal(result.lapCount, 2)
+    assert.ok(Math.abs(result.crossings[1]-result.crossings[0]-20000)<.001)
+  }
+  assert.equal(autoDetectLaps(points, { fileLine:{a:{...a,lat:31},b:{...b,lat:31}} }).lapCount,0)
+})
+
+test('HUD 的 GPS 秒差与同位置分析一致，过线归入下一圈，范围外无读数', () => {
+  const samples = [60,66,70].flatMap((d,i)=>analysisLap(d).samples.slice(0,-1).map(p=>({
+    ...p,t:p.t+[0,60000,126000][i],distance:p.distance+i*1000,lapNum:i+1,lapTimeInLap:p.t
+  })))
+  const session = createSession({ samples, meta:{...previewFrame.meta,startTime:0,deltaSource:'gps'} })
+  assert.equal(session.at(-1).current,null)
+  assert.equal(session.at(200000).current,null)
+  assert.equal(session.at(59999).currentLap?.lapNum,1)
+  assert.equal(session.at(60000).current?.lapTimeInLap,0)
+  assert.equal(session.at(60000).currentLap?.lapNum,2)
+  assert.ok(Math.abs(session.at(93000).current!.bestCompare! - 3)<.05)
+  assert.equal(session.at(130000).current?.bestCompare,undefined)
+  assert.equal(session.at(10000).current?.bestCompare,0)
+  assert.equal(lapClock(59.9999), '1:00.00')
+})
+
+test('禁止只导出缓冲，部分圈标记片段，整片不限 700 秒', () => {
+  const laps = [analysisLap(60).lap,{...analysisLap(10).lap,lapNum:2,startT:60000,endT:70000}]
+  const s = {exportMode:'lap',resolution:'4k',selectedLap:1,bufferBefore:5,bufferAfter:5,startLights:true,unit:'kph',vehicleType:'car'} as const
+  assert.throws(()=>exportPlan(s,laps,10,0,12000,0),/重叠/)
+  const partial = exportPlan(s,laps,50,0,0,0)
+  assert.equal(partial.partial,true)
+  assert.equal(partial.endSec,50)
+  const full = exportPlan({...s,exportMode:'full'},laps,2070,0,0,0)
+  assert.deepEqual([full.startSec,full.endSec,full.outputWidth,full.outputHeight],[0,2070,3840,2160])
+})
+
+test('弯速读数随播放时刻回退，切换素材不沿用缓存', () => {
+  const samples = [90,70,55,50,57].map((speed,i)=>({...sample(i*500),speed,gLat:i>0 && i<4?1:0}))
+  assert.equal(cornerAt(samples,2100)?.minSpeed,50)
+  assert.equal(cornerAt(samples,1000),undefined)
+  assert.equal(cornerAt(samples,2100)?.maxSpeed,90)
+  assert.equal(cornerAt([sample(0)],3000),undefined)
+})
+test('4K 不经过低分辨率缩放，竖片旋转后填满横屏', () => {
+  const size = (rotation: number, w: number, h: number) => videoLayout(3840, 2160, rotation, w, h)
+  assert.equal(size(0,3840,2160).drawW,3840)
+  assert.equal(size(0,2160,3840).drawH,2160)
+  assert.deepEqual(size(90,2160,3840), {boxWidth:2160,boxHeight:3840,drawW:2160,drawH:3840})
+  assert.equal(size(270,3840,2160).drawW,2160)
+  assert.equal(size(180,1440,1080).drawW,2880)
+})
+
+test('设备秒差不跨圈延续，首个新采样恢复设备值', () => {
+  const samples = [
+    {...sample(0),bestCompare:.4}, {...sample(9900),bestCompare:.4},
+    {...sample(10050,2,50),bestCompare:-.1}, {...sample(15000,2,5000),bestCompare:-.2},
+  ]
+  const session = createSession({samples,meta:{...previewFrame.meta,deltaSource:'device'}})
+  assert.equal(session.at(10000).current?.lapNum,2)
+  assert.equal(session.at(10000).current?.bestCompare,undefined)
+  assert.equal(session.at(10050).current?.bestCompare,-.1)
+  assert.equal(session.at(10050).deltaSource,'Δ 设备数据')
 })
 if (failures) process.exitCode = 1

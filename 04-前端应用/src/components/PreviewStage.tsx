@@ -1,5 +1,7 @@
+import { videoLayout, HUD_W, HUD_H } from '../themes/layout'
+import { nextFrame } from '../telemetry/frameStep'
 import { forwardRef, ReactNode, useEffect, useRef, useState } from 'react'
-import { VideoFile } from './VideoUploader'
+import type { VideoFile } from '../types'
 
 export interface VideoMeta {
   duration: number
@@ -8,6 +10,10 @@ export interface VideoMeta {
 }
 
 interface Props {
+  rotation: number
+  onRotate: () => void
+  sourceLabel?: string
+  disabled?: boolean
   video: VideoFile | null
   videoMeta: VideoMeta | null
   currentTime: number
@@ -19,32 +25,17 @@ interface Props {
   hasData?: boolean
 }
 
-/**
- * 中央预览舞台 — 1:1 复刻 dragy laptimer 的 video 预览面板
- *
- * 结构（自上而下）：
- *   1. Header：文件夹图标 + 视频文件名 + 分辨率徽章
- *   2. 视频区：video 元素 + HUD overlay（无视频时仍渲染 HUD）
- *   3. 进度条行：当前时间 / 总时间 + 拖动条
- *   4. 控制条：撤销重做 / Previous Frame / 大播放按钮 / Next Frame / 横屏 / 全屏
- *
- * 所有 className 都从 laptimer.com bundle 中扒出，尺寸保持一致：
- *   外层容器、间距、border、颜色都对齐 dragy 的 #404243 / #181818 / #323232 / #9E9C9C
- */
 const PreviewStage = forwardRef<HTMLVideoElement, Props>(
-  ({ video, videoMeta, currentTime, onTimeUpdate, onLoaded, hudOverlay, hasData }, ref) => {
+  ({ rotation, onRotate, sourceLabel, disabled, video, videoMeta, currentTime, onTimeUpdate, onLoaded, hudOverlay, hasData }, ref) => {
+    const [mediaError, setMediaError] = useState(false)
     const [playing, setPlaying] = useState(false)
-    const [rotation, setRotation] = useState(0)
+    useEffect(() => { setMediaError(false); setPlaying(false) }, [video])
+    const stepTask = useRef(Promise.resolve())
     const wrapRef = useRef<HTMLDivElement>(null)
     const stageWrapRef = useRef<HTMLDivElement>(null)
 
-    // 视频比例：未加载时用 16:9 占位，加载后用真实比例
-    // 旋转 90° 或 270° 时长宽互换
-    const swapRatio = rotation === 90 || rotation === 270
-    const ratio = videoMeta
-      ? (swapRatio ? videoMeta.height / videoMeta.width : videoMeta.width / videoMeta.height)
-      : 16 / 9
-
+    const ratio = HUD_W / HUD_H
+    const { boxWidth, boxHeight } = videoLayout(HUD_W, HUD_H, rotation, videoMeta?.width || HUD_W, videoMeta?.height || HUD_H)
     // 用 ResizeObserver 算 stage 在父容器内 contain 的实际尺寸
     const [stage, setStage] = useState<{ w: number; h: number }>({ w: 0, h: 0 })
     useEffect(() => {
@@ -85,7 +76,8 @@ const PreviewStage = forwardRef<HTMLVideoElement, Props>(
     function togglePlay() {
       const v = getVideo()
       if (!v) return
-      if (v.paused) v.play()
+      if (disabled) return
+      if (v.paused) void v.play().catch(e => { if (e.name !== 'AbortError') setMediaError(true) })
       else v.pause()
     }
 
@@ -93,12 +85,13 @@ const PreviewStage = forwardRef<HTMLVideoElement, Props>(
       const v = getVideo()
       if (!v) return
       v.pause()
-      // 假设 30fps（后续可从视频元数据探测真实帧率）
-      v.currentTime = Math.max(0, Math.min(v.duration || 0, v.currentTime + dir * (1 / 30)))
-    }
-
-    function rotate() {
-      setRotation((r) => (r + 90) % 360)
+      if (!video) return
+      const src = v.src
+      stepTask.current = stepTask.current.then(async () => {
+        if (v.src !== src) return
+        const result = await nextFrame(video.file, v.currentTime, dir).catch(() => v.currentTime + dir / 30)
+        if (v.src === src && v.paused) v.currentTime = Math.max(0, Math.min(v.duration || 0, result))
+      })
     }
 
     function fullscreen() {
@@ -133,13 +126,13 @@ const PreviewStage = forwardRef<HTMLVideoElement, Props>(
     const progress = duration > 0 ? clamp(currentTime / duration, 0, 1) : 0
 
     // 分辨率徽章
-    const resBadge = videoMeta ? `${videoMeta.width} × ${videoMeta.height}` : null
+    const resBadge = videoMeta?.width ? `${videoMeta.width} × ${videoMeta.height}` : null
     const filename = video?.name ?? (hasData ? '数据预览模式' : '未选择视频')
 
     return (
       <div
         ref={wrapRef}
-        className="relative flex h-full w-full flex-col overflow-hidden rounded-lg border-2 border-[#404243] text-base text-white bg-[#1A1A1A]"
+        className="stage relative flex h-full w-full flex-col overflow-hidden rounded-lg border-2 border-[#404243] text-base text-white bg-[#1A1A1A]"
       >
         {/* 1. Header */}
         <div className="flex w-full items-center justify-between px-5 pt-4 pb-1.5 shrink-0">
@@ -148,6 +141,7 @@ const PreviewStage = forwardRef<HTMLVideoElement, Props>(
             <span className="flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">
               {filename}
             </span>
+            {sourceLabel && <span className="text-xs text-amber-200 shrink-0">{sourceLabel}</span>}
             {resBadge && (
               <span className="flex-none rounded border border-dashed border-[#404243] bg-[#181818] px-3 py-0.5 text-xs font-light">
                 {resBadge}
@@ -169,15 +163,13 @@ const PreviewStage = forwardRef<HTMLVideoElement, Props>(
             style={{
               width: stage.w || 'auto',
               height: stage.h || 'auto',
-              transform: rotation ? `rotate(${rotation}deg)` : undefined,
-              transition: 'transform 300ms',
             }}
           >
             {/* 内部画布：固定 1920 宽（跟视频真实分辨率脱钩），所有 widget 在 1920 坐标系里画。
                 视频元素 absolute fill 自适应；这样 1080p / 4K 视频 HUD 视觉一致。 */}
             {(() => {
-              const INNER_W = 1920
-              const innerH = ratio > 0 ? INNER_W / ratio : 1080
+              const INNER_W = HUD_W
+              const innerH = HUD_H
               const displayScale = stage.w > 0 ? stage.w / INNER_W : 0
               return (
                 <div
@@ -195,9 +187,13 @@ const PreviewStage = forwardRef<HTMLVideoElement, Props>(
                     <video
                       ref={ref}
                       src={video.url}
-                      className="absolute inset-0 w-full h-full"
+                      style={{ position:'absolute', left:'50%', top:'50%', objectFit:'contain',
+                        width: boxWidth, height: boxHeight,
+                        transform: 'translate(-50%, -50%) rotate(' + rotation + 'deg)' }}
+                      onError={() => setMediaError(true)}
                       onLoadedMetadata={(e) => {
                         const v = e.currentTarget
+                        if (!v.videoWidth) setMediaError(true)
                         onLoaded({ duration: v.duration, width: v.videoWidth, height: v.videoHeight })
                       }}
                       onTimeUpdate={(e) => onTimeUpdate(e.currentTarget.currentTime)}
@@ -210,10 +206,16 @@ const PreviewStage = forwardRef<HTMLVideoElement, Props>(
               )
             })()}
 
+            {video && mediaError && (
+              <span role="alert" className="absolute top-1/2 w-full p-2 text-center text-xs bg-black/80 text-amber-200">
+                浏览器无法预览此视频轨，请检查 HEVC 支持或更换视频
+              </span>
+            )}
             {!video && !hasData && (
               <div className="absolute inset-0 flex flex-col items-center justify-center text-gray-66 gap-2">
-                <div className="text-3xl">⊕</div>
-                <div className="text-sm">选择视频或数据文件</div>
+                <div className="empty-ribbon"><i/><i/><i/></div>
+                <div className="empty-title">载入赛道视频</div>
+                <div className="text-sm">拖入 MP4 或 MOV，也可同时拖入 DLAP / VBO</div>
               </div>
             )}
             {!video && hasData && (
@@ -238,7 +240,7 @@ const PreviewStage = forwardRef<HTMLVideoElement, Props>(
             style={{
               background: `linear-gradient(90deg, #747378 ${progress * 100}%, #323232 ${progress * 100}%)`,
             }}
-            onMouseDown={video ? onProgressMouseDown : undefined}
+            onMouseDown={video && !disabled ? onProgressMouseDown : undefined}
           >
             <div
               className="pointer-events-none absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white"
@@ -248,40 +250,31 @@ const PreviewStage = forwardRef<HTMLVideoElement, Props>(
         </div>
 
         {/* 4. 控制条 */}
-        <div className="relative flex items-center justify-between px-4 pt-2 pb-3 shrink-0">
-          {/* 左：撤销 / 重做（先 disabled） */}
-          <div className="flex gap-2">
-            <button disabled className="cursor-not-allowed disabled:opacity-30" title="撤销">
-              <UndoIcon className="h-[34px] w-[34px]" />
-            </button>
-            <button disabled className="cursor-not-allowed disabled:opacity-30" title="重做">
-              <UndoIcon className="h-[34px] w-[34px] scale-x-[-1]" />
-            </button>
-          </div>
-
+        <div className="stage-controls flex items-center justify-between px-4 py-1 shrink-0">
+          <span className="stage-angle">{rotation}°</span>
           {/* 中：上一帧 / 大播放 / 下一帧 */}
           <div className="flex items-center gap-8">
             <button
               onClick={() => stepFrame(-1)}
-              disabled={!video}
+              disabled={!video || disabled}
               className="px-4 py-1.5 bg-primary hover:opacity-90 disabled:bg-black-18 disabled:text-gray-66 text-white font-medium rounded text-sm transition"
             >
               ← 上一帧
             </button>
             <button
-              onClick={togglePlay}
-              disabled={!video}
+              aria-label={playing ? "暂停" : "播放"} onClick={togglePlay}
+              disabled={!video || disabled}
               className="cursor-pointer outline-0 disabled:cursor-not-allowed disabled:opacity-50 hover:scale-105 transition"
             >
               {playing ? (
-                <PauseIcon className="h-[60px] w-[60px]" />
+                <PauseIcon className="h-[38px] w-[38px]" />
               ) : (
-                <PlayIcon className="h-[60px] w-[60px]" />
+                <PlayIcon className="h-[38px] w-[38px]" />
               )}
             </button>
             <button
               onClick={() => stepFrame(1)}
-              disabled={!video}
+              disabled={!video || disabled}
               className="px-4 py-1.5 bg-primary hover:opacity-90 disabled:bg-black-18 disabled:text-gray-66 text-white font-medium rounded text-sm transition"
             >
               下一帧 →
@@ -291,8 +284,8 @@ const PreviewStage = forwardRef<HTMLVideoElement, Props>(
           {/* 右：横屏切换 / 全屏 */}
           <div className="flex gap-x-6">
             <button
-              onClick={rotate}
-              disabled={!video}
+              onClick={onRotate}
+              disabled={!video || disabled}
               className="cursor-pointer disabled:opacity-50"
               title="旋转 90°"
             >
@@ -300,7 +293,7 @@ const PreviewStage = forwardRef<HTMLVideoElement, Props>(
             </button>
             <button
               onClick={fullscreen}
-              disabled={!video}
+              disabled={!video || disabled}
               className="cursor-pointer disabled:opacity-50"
               title="全屏"
             >

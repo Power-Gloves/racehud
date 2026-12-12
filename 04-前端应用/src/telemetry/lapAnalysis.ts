@@ -105,7 +105,7 @@ function sampleProfile(points: ProfilePoint[], distance: number): ProfilePoint {
 }
 
 /** 图表游标和视频回放共用同一份插值结果。 */
-export function analysisAt(analysis: LapAnalysis, value: number, axis: 'distance' | 'timeA' = 'distance'): AnalysisPoint | null {
+export function analysisAt(analysis: LapAnalysis, value: number, axis: 'distance' | 'timeA' | 'timeB' = 'distance'): AnalysisPoint | null {
   const points = analysis.points
   if (!points.length || !Number.isFinite(value)) return null
   if (value <= points[0][axis]) return points[0]

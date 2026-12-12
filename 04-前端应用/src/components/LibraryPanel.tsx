@@ -1,12 +1,12 @@
 import { useRef } from 'react'
 import { ParsedVbo } from '../types'
-import { VideoFile } from './VideoUploader'
+import type { VideoFile } from '../types'
 
 interface Props {
   data: ParsedVbo | null
   video: VideoFile | null
   onTelemetryFile: (file: File) => void
-  onError: (msg: string) => void
+  loading: boolean
   onChooseVideo: (v: VideoFile | null) => void
   onClearData: () => void
   /** 工作模式：仅视频 / 视频+外置数据。决定显示哪些槽位 */
@@ -22,18 +22,16 @@ interface Props {
  *   - 未选：虚线按钮「+ 选择文件」
  *   - 已选：文件名 · 元数据 · 关闭按钮
  */
-export default function LibraryPanel({ data, video, onTelemetryFile, onError, onChooseVideo, onClearData, mode = 'video+data', onModeChange }: Props) {
+export default function LibraryPanel({ data, video, onTelemetryFile, loading, onChooseVideo, onClearData, mode = 'video+data', onModeChange }: Props) {
   const dataInputRef = useRef<HTMLInputElement>(null)
   const videoInputRef = useRef<HTMLInputElement>(null)
 
   function chooseVideo(file: File) {
-    if (video?.url) URL.revokeObjectURL(video.url)
     const url = URL.createObjectURL(file)
     onChooseVideo({ file, url, name: file.name, size: file.size })
   }
 
   function clearVideo() {
-    if (video?.url) URL.revokeObjectURL(video.url)
     onChooseVideo(null)
   }
 
@@ -101,7 +99,7 @@ export default function LibraryPanel({ data, video, onTelemetryFile, onError, on
         />
 
         {/* 模式 A 下若已加载视频但未含 GPS，给提示 */}
-        {mode === 'video-only' && video && !data && (
+        {mode === 'video-only' && video && !data && !loading && (
           <div className="text-[11px] text-amber-300/90 bg-amber-900/20 border border-amber-500/30 rounded px-3 py-2 leading-relaxed">
             ⚠ 该视频未检测到内嵌 GPS。若是 DJI 运动相机（无 GPS），请切换到「视频 + 外置 GPS」模式上传 .dlap / .vbo。
           </div>

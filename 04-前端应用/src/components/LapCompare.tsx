@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lapClock as formatTime } from '../telemetry/session'
+import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Sample } from '../types'
-import { interpolateSampleAt } from '../hooks/useLaps'
+import { interpolateSampleAt } from '../telemetry/laps'
 import { compareTimeAt, type ComparableLap } from '../telemetry/lapCompare'
 import { analysisAt, buildLapAnalysis } from '../telemetry/lapAnalysis'
 import LapComparisonChart, { signed } from './LapComparisonChart'
+import { useComparePlayback } from '../hooks/useComparePlayback'
 import './lapCompare.css'
 
 interface Props {
@@ -19,101 +21,17 @@ const COLORS = ['#59b5ff', '#fb923c'] as const
 export default function LapCompare({ videoUrl, laps, unit, onClose }: Props) {
   const [firstNum, setFirstNum] = useState(laps[0]?.lap.lapNum)
   const [secondNum, setSecondNum] = useState(laps[1]?.lap.lapNum)
-  const [elapsed, setElapsed] = useState(0)
-  const [playing, setPlaying] = useState(false)
-  const [playError, setPlayError] = useState('')
-  const [mode, setMode] = useState<'time' | 'position'>('position')
-  const videos = [useRef<HTMLVideoElement>(null), useRef<HTMLVideoElement>(null)]
-  const elapsedRef = useRef(0)
-  const clockStartRef = useRef(0)
   const first = laps.find(l => l.lap.lapNum === firstNum) ?? laps[0]
   const second = laps.find(l => l.lap.lapNum === secondNum) ?? laps.find(l => l !== first)
   const pair = useMemo(() => first && second ? [first, second] as const : null, [first, second])
   const analysis = useMemo(() => pair ? buildLapAnalysis(pair[0], pair[1]) : null, [pair])
-  const positionMode = mode === 'position' && !!analysis?.points.length
-  const maxTime = pair ? positionMode ? pair[0].lap.lapTime : Math.max(...pair.map(l => l.lap.lapTime)) : 0
-  const cursor = analysis ? analysisAt(analysis, elapsed, 'timeA') : null
-  const times = [elapsed, positionMode ? cursor?.timeB ?? elapsed : elapsed] as const
-
-  function timesAt(t: number, selectedMode = mode) {
-    return [t, selectedMode === 'position' && analysis?.points.length ? analysisAt(analysis, t, 'timeA')?.timeB ?? t : t]
-  }
-
-  useEffect(() => {
-    setPlaying(false)
-    elapsedRef.current = 0
-    setElapsed(0)
-    setPlayError('')
-    if (pair) pair.forEach((lap, index) => {
-      const video = videos[index].current
-      if (video) { video.pause(); video.currentTime = lap.videoStartSec }
-    })
-  }, [pair])
-
-  useEffect(() => {
-    if (!playing || !pair) return
-    let frame = 0
-    const pending = [false, false]
-    function resume(index: number) {
-      const video = videos[index].current
-      if (!video || pending[index] || !video.paused) return
-      pending[index] = true
-      void video.play().catch(() => { setPlaying(false); setPlayError('浏览器无法同时播放这两段视频，请暂停后拖动对比。') }).finally(() => { pending[index] = false })
-    }
-    clockStartRef.current = performance.now() - elapsedRef.current * 1000
-    pair.forEach((lap, index) => {
-      const video = videos[index].current
-      if (!video) return
-      const t = timesAt(elapsedRef.current)[index]
-      video.currentTime = compareTimeAt(lap, t)
-      if (t < lap.lap.lapTime) resume(index)
-    })
-    const tick = () => {
-      const next = Math.min(maxTime, (performance.now() - clockStartRef.current) / 1000)
-      elapsedRef.current = next
-      setElapsed(next)
-      const localTimes = timesAt(next)
-      pair.forEach((lap, index) => {
-        const video = videos[index].current
-        if (!video) return
-        const target = compareTimeAt(lap, localTimes[index])
-        if (index === 1 && positionMode && analysis) {
-          const before = analysisAt(analysis, Math.max(0, next - .15), 'timeA')
-          const after = analysisAt(analysis, Math.min(maxTime, next + .15), 'timeA')
-          const rate = before && after && after.timeA > before.timeA ? (after.timeB - before.timeB) / (after.timeA - before.timeA) : 1
-          video.playbackRate = Math.max(.25, Math.min(3, rate))
-        } else video.playbackRate = 1
-        if (localTimes[index] >= lap.lap.lapTime) video.pause()
-        else resume(index)
-        if (Math.abs(video.currentTime - target) > .18) video.currentTime = target
-      })
-      if (next < maxTime) frame = requestAnimationFrame(tick)
-      else setPlaying(false)
-    }
-    frame = requestAnimationFrame(tick)
-    return () => {
-      cancelAnimationFrame(frame)
-      videos.forEach(ref => ref.current?.pause())
-    }
-  }, [playing, pair, maxTime, positionMode, analysis])
+  const { elapsed, ready, setReady, playing, setPlaying, playError, setPlayError, mode, setMode, videos, elapsedRef, positionMode, maxTime, cursor, times, timesAt, seek } = useComparePlayback(pair, analysis)
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
-
-  function seek(t: number, selectedMode = mode) {
-    const limit = pair ? selectedMode === 'position' && analysis?.points.length ? pair[0].lap.lapTime : Math.max(...pair.map(l => l.lap.lapTime)) : 0
-    const next = Math.max(0, Math.min(limit, t))
-    elapsedRef.current = next
-    setElapsed(next)
-    if (playing) clockStartRef.current = performance.now() - next * 1000
-    if (pair) pair.forEach((lap, index) => {
-      const video = videos[index].current
-      if (video) video.currentTime = compareTimeAt(lap, timesAt(next, selectedMode)[index])
-    })
-  }
 
   return createPortal(
     <div className="lap-compare" role="dialog" aria-modal="true" aria-label="双圈对比">
@@ -126,7 +44,7 @@ export default function LapCompare({ videoUrl, laps, unit, onClose }: Props) {
           <button type="button" onClick={onClose} className="compare-small-button">返回主界面 ×</button>
         </header>
         {pair && <>
-          <div className="compare-summary"><span>A 参考圈 · 第 {pair[0].lap.lapNum} 圈</span><span>B 对比圈 · 第 {pair[1].lap.lapNum} 圈</span><span>整圈 Δ <strong style={{ color: pair[1].lap.lapTime > pair[0].lap.lapTime ? '#f87171' : '#6ee7b7' }}>{signed(pair[1].lap.lapTime - pair[0].lap.lapTime, 3)} s</strong></span></div>
+          <div className="compare-summary"><span>整圈 Δ <strong style={{ color: pair[1].lap.lapTime > pair[0].lap.lapTime ? '#f87171' : '#6ee7b7' }}>{signed(pair[1].lap.lapTime - pair[0].lap.lapTime, 3)} s</strong></span></div>
           <div className="compare-videos">
             {pair.map((lap, index) => {
               const current = interpolateSampleAt(lap.samples, lap.lap.startT + Math.min(times[index], lap.lap.lapTime) * 1000)
@@ -141,7 +59,15 @@ export default function LapCompare({ videoUrl, laps, unit, onClose }: Props) {
                   </div>
                   <strong className="font-mono text-lg" style={{ color: COLORS[index] }}>{formatTime(lap.lap.lapTime)}</strong>
                 </div>
-                <div className="compare-video"><video ref={videos[index]} src={videoUrl} preload="metadata" playsInline muted={index === 1 || positionMode} onLoadedMetadata={e => { e.currentTarget.currentTime = compareTimeAt(lap, timesAt(elapsedRef.current)[index]) }} className="h-full w-full object-contain" /></div>
+                <div className="compare-video">
+                  {!ready[index] && <span className="video-wait">{playError || '正在加载画面…'}</span>}
+                  <video onLoadedData={e => {
+                      if (!e.currentTarget.videoWidth) {
+                        setPlaying(false)
+                        setPlayError((index ? 'B' : 'A') + ' 圈未解码出视频画面，请检查浏览器的解码支持')
+                      } else setReady(old => old.map((r,i) => index === i || r))
+                    }}
+                    onError={() => {setPlaying(false);setPlayError((index ? 'B' : 'A') + ' 圈无法解码，请检查视频格式')}} ref={videos[index]} src={videoUrl} preload="auto" playsInline muted={index === 1 || positionMode} onLoadedMetadata={e => { e.currentTarget.currentTime = compareTimeAt(lap, timesAt(elapsedRef.current)[index]) }} className="h-full w-full object-contain" /></div>
                 <div className="compare-video-readings">
                   <span>全程 {(lap.samples[lap.samples.length - 1].distance - lap.samples[0].distance).toFixed(0)} m · 已行驶 {Math.max(0, (current?.distance ?? lap.samples[0].distance) - lap.samples[0].distance).toFixed(0)} m</span>
                   <span>当前 {Math.round((current?.speed ?? 0) * (unit === 'mph' ? 0.621371 : 1))} {unit === 'mph' ? 'mph' : 'km/h'}</span>
@@ -152,7 +78,7 @@ export default function LapCompare({ videoUrl, laps, unit, onClose }: Props) {
           </div>
           <div className="compare-controls">
             <div className="compare-control-row">
-              <button type="button" onClick={() => { setPlayError(''); if (!playing && elapsedRef.current >= maxTime) seek(0); setPlaying(v => !v) }} className="compare-play">{playing ? '暂停' : '播放'}</button>
+              <button type="button" onClick={() => { setPlayError(''); if (!playing && elapsedRef.current >= maxTime) seek(0); setPlaying(v => !v) }} disabled={!ready.every(Boolean)} className="compare-play">{playing ? '暂停' : '播放'}</button>
               <span className="min-w-20 font-mono text-sm">{formatTime(elapsed)}</span>
               <input type="range" min="0" max={maxTime} step="any" value={elapsed} onChange={e => seek(+e.target.value)} aria-label="对比进度" className="flex-1 accent-orange-400" />
               <span className="min-w-20 text-right font-mono text-sm text-slate-400">{formatTime(maxTime)}</span>
@@ -203,6 +129,8 @@ function RouteCompare({ pair, times }: { pair: readonly [ComparableLap, Comparab
     const project = (s: Sample) => { const p = xy(s); return { x: 180 + (p.x - (minX + maxX) / 2) * scale, y: 155 + (p.y - (minY + maxY) / 2) * scale } }
     return { paths: pair.map(l => l.samples.map((s, i) => { const p = project(s); return `${i ? 'L' : 'M'}${p.x.toFixed(1)},${p.y.toFixed(1)}` }).join(' ')), project, rotated }
   }, [pair])
+  const difference = pair[1].samples[pair[1].samples.length-1].distance - pair[1].samples[0].distance
+    - (pair[0].samples[pair[0].samples.length-1].distance - pair[0].samples[0].distance)
   return <section className="compare-panel compare-map-panel">
     <div className="compare-panel-head"><h3>行车线对比</h3><span className="text-xs text-gray-400">同一比例</span></div>
     <svg viewBox="0 0 360 310" className="compare-map" role="img" aria-label="两圈行车线叠加图">
@@ -212,14 +140,9 @@ function RouteCompare({ pair, times }: { pair: readonly [ComparableLap, Comparab
         const point = interpolateSampleAt(lap.samples, lap.lap.startT + Math.min(times[i], lap.lap.lapTime) * 1000)
         if (!point) return null
         const p = map.project(point)
-        return <g key={lap.lap.lapNum}><circle cx={p.x} cy={p.y} r="6" fill={COLORS[i]} stroke="#181818" strokeWidth="2" /><text x={p.x + 8} y={p.y - 8} fill={COLORS[i]} fontSize="13" fontWeight="bold">{i ? 'B' : 'A'}</text></g>
+        return <g key={lap.lap.lapNum}><circle cx={p.x} cy={p.y} r={i ? 4 : 8} fill={COLORS[i]} stroke="#181818" strokeWidth="2" /><text x={p.x + (i ? 10 : -20)} y={p.y - 10} fill={COLORS[i]} fontSize="13" fontWeight="bold">{i ? 'B' : 'A'}</text></g>
       })}
     </svg>
-    <div className="compare-map-caption">路程差 {Math.abs((pair[0].samples[pair[0].samples.length - 1].distance - pair[0].samples[0].distance) - (pair[1].samples[pair[1].samples.length - 1].distance - pair[1].samples[0].distance)).toFixed(1)} m{map.rotated ? ' · 轨迹共同旋转' : ''}</div>
+    <div className="compare-map-caption">{Math.abs(difference)<.05 ? '两圈等长' : (difference > 0 ? 'B 圈更长 ' : 'A 圈更长 ') + Math.abs(difference).toFixed(1) + ' m'}{map.rotated ? ' · 轨迹共同旋转' : ''}</div>
   </section>
-}
-
-function formatTime(seconds: number) {
-  if (!Number.isFinite(seconds)) return '--:--.--'
-  return `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(2).padStart(5, '0')}`
 }

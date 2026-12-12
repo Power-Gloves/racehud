@@ -2,7 +2,7 @@
 
 更新：2026-09-11。用户要求：先理解全仓库，再以已有 GoPro 体验为标准补齐 DJI 视频 + 外置 GPS 模式，检查计算及其他缺陷。不要将迁移方向颠倒。
 
-最新调整：2026-09-29，v2.3.0 长片导出内存修复及三个简约配色主题，详见文末。
+最新调整见 [2026-12-13 的 v3.0.0 更新说明](docs/release-v3.0.0.md)。以下旧版本章节保留历史记录。
 
 ## 目录与运行边界
 
@@ -28,8 +28,8 @@
 - GoPro：MP4 样本表 → GPMF GPS5/GPS9 + ACCL → 经纬度、速度与派生 G → 自动分圈。
 - DJI + 外置：DLAP（ZIP → AES → ZIP → CIR）或 VBO 文本提供 GPS；DJI djmd/protobuf 提供对齐加速度。现有 DJI 适配器仅识别 Action 4 的 `dvtm_ac203`，不能宣称支持全部 DJI 机型。
 - `themes/index.ts` 注册九个 HUD 主题（极简、六个 studio 新主题、两个 DSK），`widgets.ts` 共用绘图；两种模式本来就共用主题和 Canvas。这里的图层指现有 HUD 叠加，不存在独立图片图层编辑器。
-- `useLaps` 派生圈、最佳圈、当前圈；`autoLap` 检测过线及距离对齐秒差。
-- `exporter` 解码视频，绘制同一主题，编码 H.264/AAC 并下载。
+- `usePairing` 维护配对与偏移，`useTelemetry` 保留原始采样及重分圈结果。`telemetry/laps.ts` 派生圈，`session.ts` 按时刻生成预览与导出所用的读数。自动秒差和双圈分析共用 `lapAnalysis.ts`。
+- `export/plan.ts` 校验导出范围，`themes/layout.ts` 定义画面布局。`exporter.ts` 连续解码视频并定期交替处理音频，`storage.ts` 负责分块写盘、提交和撤销。
 
 ## 时间和单位约定
 

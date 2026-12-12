@@ -1,5 +1,5 @@
 import type { LapInfo, Sample } from '../types'
-import { interpolateSampleAt } from '../hooks/useLaps'
+import { interpolateSampleAt } from './laps'
 import { gpsToVideo } from './time'
 
 export interface ComparableLap {

@@ -27,8 +27,8 @@ export default function ChangelogModal({ isOpen, onClose }: Props) {
               </svg>
             </div>
             <div>
-              <h2 className="text-2xl font-bold text-white">RaceHUD v2.5.0</h2>
-              <p className="text-sm text-orange-100">双圈速度曲线 · 位置对齐与秒差分析</p>
+              <h2 className="text-2xl font-bold text-white">RaceHUD v3.0.0</h2>
+              <p className="text-sm text-orange-100">工作台、九套画面主题与原分辨率合成</p>
             </div>
           </div>
           <button
@@ -41,7 +41,11 @@ export default function ChangelogModal({ isOpen, onClose }: Props) {
 
         {/* 内容 */}
         <div className="overflow-y-auto max-h-[calc(85vh-80px)] px-6 py-6 space-y-6">
-          <Section icon="📈" title="v2.5.0 双圈速度与秒差分析" badge="NEW">
+          <Section icon="◩" title="v3.0.0 赛道工作台" badge="NEW">
+            <p className="text-slate-300 leading-7">素材加载后自动收起侧栏，点击顶部素材管理可重新打开。画面主题支持大图选取，单圈可用时间轴的导出按钮或右栏选择。旋转会同步应用到导出的视频，仪表保持正向。</p>
+            <p className="mt-3 text-slate-300 leading-7">修正高分辨率合成、换视频后残留偏移、回拖圈榜消失和缩放后时间轴定位。自动分圈的秒差以最快完整圈为参考，外置设备秒差保留原始读数。VBO 可选文件起跑线。</p>
+          </Section>
+          <Section icon="📈" title="v2.5.0 双圈速度与秒差分析" badge="历史">
             <p className="text-slate-300 leading-7">双圈对比统一深灰面板风格，下方左侧为紧凑行车线，右侧展示两圈速度与 delta 曲线。悬停查看对应位置的速度和用时；点击或拖动图表，同时定位两个视频。支持区段放大与全圈恢复。</p>
             <p className="mt-3 text-slate-300 leading-7">新增“同位置分析”，保留“同时间回放”。A 为参考圈，delta = B 到达对应位置的用时 − A 用时：红色正值表示 B 慢，绿色负值表示 B 快。GPS 位置匹配偏差较大时提示距离比例估算；分析只用于查看。</p>
           </Section>

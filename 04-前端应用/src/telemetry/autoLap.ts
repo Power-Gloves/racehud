@@ -35,6 +35,7 @@ export interface AutoLapResult {
 
 export interface AutoLapOptions {
   /** 设备圈号变化点，用于显示原始起跑线，不受滑块避开首尾的限制。 */
+  fileLine?: AutoLapResult["finishLine"]
   referenceIndex?: number
   /** 起跑线沿轨迹的相对位置 0~1。null/undefined = 自动选 */
   trackPosition?: number | null
@@ -97,13 +98,26 @@ export function autoDetectLaps<T extends LapSample>(
   const dx = xs[b] - xs[a]
   const dy = ys[b] - ys[a]
   const dlen = Math.hypot(dx, dy) || 1
-  const dirX = dx / dlen, dirY = dy / dlen
+  let dirX = dx / dlen, dirY = dy / dlen
 
   // 检测线两端
   const nx = -dirY, ny = dirX
-  const refX = xs[refIdx], refY = ys[refIdx]
-  const lineA = { x: refX + nx * W, y: refY + ny * W }
-  const lineB = { x: refX - nx * W, y: refY - ny * W }
+  let refX = xs[refIdx], refY = ys[refIdx]
+  let lineA = { x: refX + nx * W, y: refY + ny * W }
+  let lineB = { x: refX - nx * W, y: refY - ny * W }
+
+  if (opts.fileLine) {
+    const point = (p: { lat: number; lng: number }) => ({ x: (p.lng - lng0) * mPerLng, y: (p.lat - lat0) * mPerLat })
+    lineA = point(opts.fileLine.a)
+    lineB = point(opts.fileLine.b)
+    refX = (lineA.x + lineB.x) / 2
+    refY = (lineA.y + lineB.y) / 2
+    const length = Math.hypot(lineA.x - lineB.x, lineA.y - lineB.y)
+    if (length < 0.1) return empty
+    dirX = (lineA.y - lineB.y) / length
+    dirY = (lineB.x - lineA.x) / length
+  }
+  let direction = opts.fileLine ? 0 : 1
 
   // 经纬度反算（线两端供 MiniMap 用）
   const finishLine = {
@@ -121,7 +135,7 @@ export function autoDetectLaps<T extends LapSample>(
     const mvlen = Math.hypot(mvx, mvy)
     if (mvlen < 0.000001 || samples[i].speed < 1) continue
     const dot = (mvx * dirX + mvy * dirY) / mvlen
-    if (dot < 0.3) continue
+    if ((direction ? dot * direction : Math.abs(dot)) < 0.3) continue
     const p1 = { x: xs[i - 1], y: ys[i - 1] }
     const p2 = { x: xs[i], y: ys[i] }
     if (segIntersect(p1, p2, lineA, lineB)) {
@@ -129,6 +143,7 @@ export function autoDetectLaps<T extends LapSample>(
       const after = (xs[i] - refX) * dirX + (ys[i] - refY) * dirY
       const fraction = Math.max(0, Math.min(1, -before / (after - before)))
       const crossT = samples[i - 1].t + fraction * (samples[i].t - samples[i - 1].t)
+      if (!direction) direction = Math.sign(dot)
       crossings.push(crossT)
       lastCrossT = crossT
     }
@@ -140,175 +155,15 @@ export function autoDetectLaps<T extends LapSample>(
     return { crossings, lapCount: 0, refIndex: refIdx, finishLine }
   }
 
+  // 时间单调递增，扫一遍即可标注所有采样点。
+  let next = 0
   for (const s of samples) {
-    let lapNum = 0
-    let lapStartT = crossings[0]
-    if (s.t < crossings[0]) {
-      lapNum = 0
-      lapStartT = samples[0].t
-    } else {
-      let k = 0
-      while (k < crossings.length - 1 && s.t >= crossings[k + 1]) k++
-      if (s.t >= crossings[crossings.length - 1]) {
-        lapNum = crossings.length
-        lapStartT = crossings[crossings.length - 1]
-      } else {
-        lapNum = k + 1
-        lapStartT = crossings[k]
-      }
-    }
-    s.lapNum = lapNum
-    s.lapTimeInLap = Math.max(0, s.t - lapStartT)
+    while (next < crossings.length && s.t >= crossings[next]) next++
+    s.lapNum = next
+    s.lapTimeInLap = Math.max(0, s.t - (next ? crossings[next - 1] : samples[0].t))
   }
-
-  // 5. 实时秒差（bestCompare）：用"本圈累计距离"对齐到最佳圈
-  computeBestCompare(samples, xs, ys, crossings)
 
   return { crossings, lapCount: crossings.length - 1, refIndex: refIdx, finishLine }
-}
-
-/**
- * 给每个 sample 写入 bestCompare。
- * 算法：
- *   1. 找最快完整圈（圈时最短）
- *   2. 算这一圈每个 sample 的"距起跑线累计米数 → 用时"映射表
- *   3. 对当前圈每个 sample，算自己跑了多远（米），到最佳圈对应距离查"应该用多少秒"
- *   4. 当前用时（lapTimeInLap）- 最佳应用时 = bestCompare
- */
-function computeBestCompare<T extends LapSample>(
-  samples: T[],
-  xs: Float64Array,
-  ys: Float64Array,
-  crossings: number[],
-): void {
-  if (crossings.length < 2) return
-
-  // 按 lapNum 分组采样索引
-  type LapIdx = { lapNum: number; indices: number[]; lapTime: number }
-  const lapMap = new Map<number, number[]>()
-  for (let i = 0; i < samples.length; i++) {
-    const n = samples[i].lapNum ?? 0
-    if (n <= 0) continue
-    if (!lapMap.has(n)) lapMap.set(n, [])
-    lapMap.get(n)!.push(i)
-  }
-  const laps: LapIdx[] = []
-  for (const [num, indices] of lapMap) {
-    if (indices.length < 10) continue
-    const first = samples[indices[0]]
-    const last = samples[indices[indices.length - 1]]
-    const lapTime = num < crossings.length ? (crossings[num] - crossings[num - 1]) / 1000 : (last.t - first.t) / 1000 + (first.lapTimeInLap ?? 0) / 1000
-    laps.push({ lapNum: num, indices, lapTime })
-  }
-  if (laps.length === 0) return
-  
-  // 按圈号排序
-  laps.sort((a, b) => a.lapNum - b.lapNum)
-
-  // 仅相邻两次过线之间的完整圈参与比较，与 useLaps 共用边界语义。
-  const pool = laps.filter(l => l.lapNum < crossings.length && l.lapTime > 0)
-  if (!pool.length) return
-  const best = pool.reduce((b, l) => l.lapTime < b.lapTime ? l : b, pool[0])
-
-  // 算最佳圈的"距离 → 用时"映射（按本圈起点累计米）
-  const bestDist: number[] = []   // 累计米
-  const bestTime: number[] = []   // 本圈用时（秒）
-  let acc = 0
-  let prevIdx = -1
-  for (const idx of best.indices) {
-    if (prevIdx >= 0) {
-      const dx = xs[idx] - xs[prevIdx]
-      const dy = ys[idx] - ys[prevIdx]
-      acc += Math.hypot(dx, dy)
-    }
-    bestDist.push(acc)
-    bestTime.push((samples[idx].lapTimeInLap ?? 0) / 1000)
-    prevIdx = idx
-  }
-  if (bestDist.length < 2) return
-
-  /** 在最佳圈映射表里查指定距离对应的用时（线性插值） */
-  function bestTimeAtDistance(d: number): number {
-    if (d <= bestDist[0]) return bestTime[0]
-    if (d >= bestDist[bestDist.length - 1]) return bestTime[bestTime.length - 1]
-    // 二分
-    let lo = 0, hi = bestDist.length - 1
-    while (lo + 1 < hi) {
-      const mid = (lo + hi) >> 1
-      if (bestDist[mid] <= d) lo = mid
-      else hi = mid
-    }
-    const r = (d - bestDist[lo]) / (bestDist[hi] - bestDist[lo] || 1)
-    return bestTime[lo] + (bestTime[hi] - bestTime[lo]) * r
-  }
-
-  // 对每一圈算 bestCompare
-  // 关键：如果当前圈就是最快圈，应该和第二快的圈比较，而不是和自己比
-  
-  // 找第二快的圈作为备用基准
-  let secondBest: LapIdx | null = null
-  if (pool.length > 1) {
-    const sorted = [...pool].sort((a, b) => a.lapTime - b.lapTime)
-    secondBest = sorted[1]
-  }
-  
-  // 为第二快圈建立距离-时间映射（如果存在）
-  let secondBestDist: number[] = []
-  let secondBestTime: number[] = []
-  if (secondBest) {
-    let acc2 = 0
-    let prevIdx2 = -1
-    for (const idx of secondBest.indices) {
-      if (prevIdx2 >= 0) {
-        const dx = xs[idx] - xs[prevIdx2]
-        const dy = ys[idx] - ys[prevIdx2]
-        acc2 += Math.hypot(dx, dy)
-      }
-      secondBestDist.push(acc2)
-      secondBestTime.push((samples[idx].lapTimeInLap ?? 0) / 1000)
-      prevIdx2 = idx
-    }
-  }
-  
-  /** 在第二快圈映射表里查指定距离对应的用时 */
-  function secondBestTimeAtDistance(d: number): number {
-    if (secondBestDist.length < 2) return 0
-    if (d <= secondBestDist[0]) return secondBestTime[0]
-    if (d >= secondBestDist[secondBestDist.length - 1]) return secondBestTime[secondBestTime.length - 1]
-    let lo = 0, hi = secondBestDist.length - 1
-    while (lo + 1 < hi) {
-      const mid = (lo + hi) >> 1
-      if (secondBestDist[mid] <= d) lo = mid
-      else hi = mid
-    }
-    const r = (d - secondBestDist[lo]) / (secondBestDist[hi] - secondBestDist[lo] || 1)
-    return secondBestTime[lo] + (secondBestTime[hi] - secondBestTime[lo]) * r
-  }
-  
-  for (const lap of laps) {
-    // 如果这一圈就是最快圈，用第二快圈作为基准
-    const isThisBestLap = (lap.lapNum === best.lapNum)
-    const useSecondBest = isThisBestLap && secondBest !== null
-    
-    let dist = 0
-    let prev = -1
-    for (const idx of lap.indices) {
-      if (prev >= 0) {
-        const dx = xs[idx] - xs[prev]
-        const dy = ys[idx] - ys[prev]
-        dist += Math.hypot(dx, dy)
-      }
-      const curUsed = (samples[idx].lapTimeInLap ?? 0) / 1000
-      
-      // 选择对比基准
-      const refUsed = useSecondBest 
-        ? secondBestTimeAtDistance(dist)
-        : bestTimeAtDistance(dist)
-      
-      samples[idx].bestCompare = curUsed - refUsed
-      prev = idx
-    }
-  }
 }
 
 // 线段相交

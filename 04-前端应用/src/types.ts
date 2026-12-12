@@ -1,3 +1,10 @@
+export interface VideoFile {
+  file: File
+  url: string
+  name: string
+  size: number
+}
+
 // 与后端 02-数据解析 输出对齐
 export interface Sample {
   t: number
@@ -23,7 +30,11 @@ export interface Sample {
   distanceRaw?: number
 }
 
+export type FinishLine = { a: { lat: number; lng: number }; b: { lat: number; lng: number } }
 export interface VboMeta {
+  fileLine?: FinishLine
+  deltaSource?: 'gps' | 'device'
+
   startTime: number
   endTime: number
   duration: number
@@ -51,4 +62,3 @@ export interface LapInfo {
   isBest: boolean
   isCurrent: boolean   // 是否包含当前 playhead
 }
-

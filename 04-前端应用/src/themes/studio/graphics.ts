@@ -138,36 +138,6 @@ export function gforce(c: CanvasRenderingContext2D, f: HudFrame, x: number, y: n
     }
     c.restore();
 }
-export function dial(c: CanvasRenderingContext2D, f: HudFrame, x: number, y: number, r: number, color = white, classic = false) {
-    c.save();
-    c.beginPath();
-    c.arc(x, y, r + 12, 0, Math.PI * 2);
-    c.fillStyle = classic ? '#efe7d9f2' : '#131c23ed';
-    c.fill();
-    c.strokeStyle = color;
-    c.lineWidth = 2;
-    c.stroke();
-    const max = f.unit === 'mph' ? 100 : 160;
-    for (let i = 0; i <= 32; i++) {
-        const a = (135 + i * 270 / 32) * Math.PI / 180;
-        const major = i % 4 === 0;
-        line(c, x + Math.cos(a) * (r - 8), y + Math.sin(a) * (r - 8), x + Math.cos(a) * (r - (major ? 24 : 15)), y + Math.sin(a) * (r - (major ? 24 : 15)), color, major ? 3 : 1);
-        if (major)
-            text(c, String(i / 32 * max), x + Math.cos(a) * (r - 43), y + Math.sin(a) * (r - 43) + 6, 18, color, mono, 'center');
-    }
-    const v = values(f), numeric = Number(v.speed);
-    if (Number.isFinite(numeric)) {
-        const a = (135 + Math.max(0, Math.min(1, numeric / max)) * 270) * Math.PI / 180;
-        line(c, x, y, x + Math.cos(a) * (r - 30), y + Math.sin(a) * (r - 30), classic ? '#a32d29' : '#fc754f', 4);
-    }
-    c.beginPath();
-    c.arc(x, y, 7, 0, Math.PI * 2);
-    c.fillStyle = color;
-    c.fill();
-    text(c, v.speed, x, y + 57, 48, color, classic ? serif : condensed, 'center');
-    text(c, v.unit, x, y + 80, 14, color, mono, 'center');
-    c.restore();
-}
 export function trace(c: CanvasRenderingContext2D, f: HudFrame, x: number, y: number, w: number, h: number, color: string) {
     const a = f.samples;
     if (!a.length)

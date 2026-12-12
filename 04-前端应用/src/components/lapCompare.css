@@ -50,6 +50,34 @@
   .compare-mode { width: 100%; }
   .compare-mode button { flex: 1; }
   .compare-map { max-height: 220px; }
-  .compare-chart text { font-size: 24px; }
+
   .compare-chart { height: 130px; }
+}
+
+.compare-video { position:relative; display:grid; place-items:center }
+.compare-video video { position:absolute; inset:0 }
+.video-wait { position:relative; z-index:1; color:#aeb5c0; font-size:13px; background:#14151acc; padding:6px 12px }
+.compare-summary { justify-content:center; font-size:13px }
+
+.compare-panel-head h3,.compare-mode button,.compare-readings,.compare-video-readings,.compare-chart-times {font-size:12px}
+.compare-chart-caption,.compare-note { font-size:11px }
+.compare-map-caption { margin-top:auto }
+@media(min-width:951px){.compare-summary {position:absolute;top:27px;left:50%;transform:translateX(-50%)}}
+
+.compare-chart text { font-size:var(--label-size,14px);transform-box:fill-box;transform-origin:center;transform:scaleX(var(--label-scale,1));fill:#b0bbc7 }
+.compare-chart text[text-anchor=end] {transform-origin:right center}
+.compare-chart text:not([text-anchor]) {transform-origin:left center}
+.lap-compare {background:#101317}
+.compare-header h2 span {font:italic 900 20px Arial;color:#ff884d;text-transform:uppercase}
+.compare-panel,.compare-controls {background:#1b1f25;border-color:#30363e;border-radius:9px}
+.compare-panel-head {background:#20252b}
+.compare-play {background:#ff884d;color:#18191d;font-weight:700}
+.compare-video {background:#090b0e}
+.compare-play:disabled {opacity:.6}
+@media (max-height:800px) and (min-width:951px) {
+  .compare-workspace {padding:8px 12px;gap:7px}
+  .compare-panel-head {padding:6px 10px}
+  .compare-controls {padding:6px 10px}
+  .compare-video {height:24vh}
+  .compare-header {padding-bottom:6px}
 }

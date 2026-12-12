@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import ThemePicker from './ThemePicker'
-import { createPortal } from 'react-dom'
+
 
 export interface ExportSettings {
   vehicleType: 'car' | 'motor'
@@ -16,6 +16,12 @@ export interface ExportSettings {
 }
 
 interface Props {
+  phase: string
+  rangeLabel?: string
+  hasFileLine: boolean
+  fileLine: boolean
+  crossings: number
+  onFileLine: () => void
   settings: ExportSettings
   onChange: (s: ExportSettings) => void
   onExport: () => void
@@ -47,19 +53,13 @@ export default function SettingsPanel({
   exporting, exportProgress, onCancelExport,
   themeId, onThemeChange,
   autoLapPos, onAutoLapPosChange, autoLapEnabled,
-  laps, videoDuration,
+  laps, videoDuration, phase, rangeLabel, hasFileLine, fileLine, crossings, onFileLine,
 }: Props) {
-  const [showLapTour, setShowLapTour] = useState(false)
-
   return (
-    <div className="bg-bg rounded-lg p-4 flex flex-col gap-4 h-full w-full overflow-y-auto text-sm border border-[#404243]">
-      <div className="flex items-center gap-2 text-white font-semibold uppercase tracking-wider text-[13px]">
-        <span className="inline-block w-1.5 h-4 bg-primary rounded-sm" />
-        设置
-      </div>
-
+    <div className="inspector">
+    <fieldset disabled={exporting} className="inspector-scroll">
       {/* HUD 主题 */}
-      <Field label="HUD 主题">
+      <Field label="画面主题">
         <ThemePicker themeId={themeId} onChange={onThemeChange} />
       </Field>
 
@@ -69,10 +69,11 @@ export default function SettingsPanel({
         <>
           <Collapsible title="起跑线位置" defaultOpen={false}>
             <div className="space-y-3">
-              {/* 滑块 */}
+              {hasFileLine && <button className="file-gate" aria-pressed={fileLine} onClick={onFileLine}>使用文件起跑线</button>}
+              <p className="text-xs text-slate-300">{fileLine ? '文件起跑线' : autoLapPos != null ? '手动起跑线' : '设备 / 自动'} · {crossings} 次过线</p>
               <div className="flex items-center gap-2">
                 <input
-                  type="range"
+                  aria-label="起跑线位置" type="range"
                   min={0}
                   max={1000}
                   value={Math.round((autoLapPos ?? 0.5) * 1000)}
@@ -84,7 +85,7 @@ export default function SettingsPanel({
                   className="text-[10px] px-2 py-1 rounded bg-[#2a2a2a] hover:bg-[#3a3a3a] text-gray-66 hover:text-white shrink-0"
                   title="恢复设备圈号 / 自动选择"
                 >
-                  Auto
+                  恢复
                 </button>
               </div>
 
@@ -95,17 +96,17 @@ export default function SettingsPanel({
                   <div className="flex items-center justify-center gap-3">
                     <button
                       onClick={() => onAutoLapPosChange(Math.max(0, autoLapPos - 0.0005))}
-                      className="flex-1 px-4 py-2 text-sm font-bold bg-orange-500 hover:bg-orange-400 text-white rounded-lg transition shadow-sm"
+                      className="flex-1 px-2 py-2 text-xs font-bold bg-orange-500 hover:bg-orange-400 text-white rounded-lg transition shadow-sm"
                       title="向前 0.05%"
                     >
                       ← 0.05%
                     </button>
-                    <div className="px-4 py-2 text-sm font-mono font-bold text-cyan-300 bg-[#1a1a1a] rounded-lg border border-cyan-500/40 min-w-[80px] text-center">
+                    <div className="px-4 py-2 text-sm font-mono font-bold text-cyan-300 bg-[#1a1a1a] rounded-lg border border-cyan-500/40 min-w-[64px] text-center">
                       {(Math.round(autoLapPos * 2000) / 20).toFixed(2)}%
                     </div>
                     <button
                       onClick={() => onAutoLapPosChange(Math.min(1, autoLapPos + 0.0005))}
-                      className="flex-1 px-4 py-2 text-sm font-bold bg-orange-500 hover:bg-orange-400 text-white rounded-lg transition shadow-sm"
+                      className="flex-1 px-2 py-2 text-xs font-bold bg-orange-500 hover:bg-orange-400 text-white rounded-lg transition shadow-sm"
                       title="向后 0.05%"
                     >
                       0.05% →
@@ -135,33 +136,15 @@ export default function SettingsPanel({
 
               {/* 说明文字 */}
               <div className="text-[10px] text-gray-66">
-                {autoLapPos == null 
-                  ? '💡 默认使用设备圈号（如有），否则自动分圈；移动滑块重新分圈'
-                  : `📍 当前位置: 沿轨迹 ${Math.round(autoLapPos * 100)}%`}
+                {fileLine ? '未满两次过线时，可恢复自动线或移动滑块' : autoLapPos == null
+                  ? '默认使用设备圈号（如有），否则自动分圈；移动滑块重新分圈'
+                  : `当前位置: 沿轨迹 ${Math.round(autoLapPos * 100)}%`}
               </div>
             </div>
           </Collapsible>
           <div className="border-t border-[#2a2a2a]" />
         </>
       )}
-
-      {/* 暂时隐藏车型和单位设置
-      <Field label="车型">
-        <Segment
-          options={[{ value: 'car', label: 'Car' }, { value: 'motor', label: 'Motor' }]}
-          value={settings.vehicleType}
-          onChange={(v) => onChange({ ...settings, vehicleType: v as ExportSettings['vehicleType'] })}
-        />
-      </Field>
-
-      <Field label="单位">
-        <Segment
-          options={[{ value: 'kph', label: 'KPH' }, { value: 'mph', label: 'MPH' }]}
-          value={settings.unit}
-          onChange={(v) => onChange({ ...settings, unit: v as ExportSettings['unit'] })}
-        />
-      </Field>
-      */}
 
       <Field label="分辨率">
         <Segment
@@ -187,10 +170,6 @@ export default function SettingsPanel({
           onChange={(v) => {
             const newMode = v as ExportSettings['exportMode']
             onChange({ ...settings, exportMode: newMode })
-            // 切换到单圈模式且未选择时，显示Tour指引
-            if (newMode === 'lap' && !settings.selectedLap) {
-              setShowLapTour(true)
-            }
           }}
         />
         {settings.exportMode === 'custom' && (
@@ -200,33 +179,13 @@ export default function SettingsPanel({
         )}
       </Field>
 
-      {/* Tour浮动指引 */}
-      {showLapTour && settings.exportMode === 'lap' && !settings.selectedLap && createPortal(
-        <LapSelectionTour onClose={() => setShowLapTour(false)} />,
-        document.body
-      )}
-
-      {/* 单圈模式：显示已选择的圈号 */}
-      {settings.exportMode === 'lap' && (
-        <Field label="已选择">
-          <div className="flex items-center gap-2">
-            <div className="flex-1 px-3 py-2 text-sm bg-black-18 text-cyan-300 rounded border border-cyan-500/40">
-              {settings.selectedLap 
-                ? `第 ${settings.selectedLap} 圈 ${laps?.find(l => l.lapNum === settings.selectedLap)?.lapTime.toFixed(2)}s`
-                : '未选择（请在时间轴右键点击圈数标签）'}
-            </div>
-            {settings.selectedLap && (
-              <button
-                onClick={() => onChange({ ...settings, selectedLap: undefined })}
-                className="shrink-0 px-3 py-2 text-sm bg-[#404243] hover:bg-[#505253] text-slate-300 hover:text-white rounded transition"
-                title="清除选择"
-              >
-                ✕
-              </button>
-            )}
-          </div>
-        </Field>
-      )}
+      {settings.exportMode === 'lap' && <Field label="选择圈号">
+        <select aria-label="选择圈号" value={settings.selectedLap ?? ''} className="w-full bg-black-18 p-2 rounded text-sm"
+          onChange={e => onChange({...settings, selectedLap: Number(e.target.value) || undefined})}>
+          <option value="">选择圈号或点击圈旁的导出</option>
+          {laps?.filter(l => l.lapNum > 0).map(l => <option key={l.lapNum} value={l.lapNum}>第 {l.lapNum} 圈 · {l.lapTime.toFixed(3)} s</option>)}
+        </select>
+      </Field>}
 
       {/* 单圈模式：前后缓冲设置 */}
       {settings.exportMode === 'lap' && (
@@ -313,7 +272,9 @@ export default function SettingsPanel({
         </div>
       )}
 
-      <div className="flex-1" />
+    </fieldset>
+    <div className="save-area">
+      {rangeLabel && <p className="range-label">{rangeLabel}</p>}
 
       {exporting ? (
         <div className="space-y-2">
@@ -326,10 +287,10 @@ export default function SettingsPanel({
           </div>
           <div className="flex items-center justify-between text-xs">
             <span className="text-cyan-300">
-              导出中… {((exportProgress ?? 0) * 100).toFixed(1)}%
+              {phase} · {Math.min(99.9, (exportProgress ?? 0) * 100).toFixed(1)}%
             </span>
             <button
-              onClick={onCancelExport}
+              disabled={phase === '正在写入磁盘' || phase === '正在封装'} onClick={onCancelExport}
               className="px-3 py-1 text-xs rounded bg-[#404243] hover:bg-[#505253] text-white transition"
             >
               取消
@@ -350,7 +311,7 @@ export default function SettingsPanel({
           </p>
         </>
       )}
-    </div>
+    </div></div>
   )
 }
 
@@ -412,7 +373,7 @@ function Segment<T extends string>({ options, value, onChange }: {
   )
 }
 
-export function useDefaultSettings(): [ExportSettings, (s: ExportSettings) => void] {
+export function useDefaultSettings() {
   return useState<ExportSettings>({
     vehicleType: 'car',
     unit: 'kph',
@@ -422,138 +383,4 @@ export function useDefaultSettings(): [ExportSettings, (s: ExportSettings) => vo
     bufferAfter: 5,
     startLights: true,
   })
-}
-
-/** Tour浮动指引组件 - 聚光灯效果指向时间轴圈数区域 */
-function LapSelectionTour({ onClose }: { onClose: () => void }) {
-  return (
-    <div className="fixed inset-0 z-[9999] pointer-events-none">
-      {/* 半透明遮罩层 - 加深遮罩 */}
-      <div 
-        className="absolute inset-0 bg-black/85 pointer-events-auto animate-fadeIn"
-        onClick={onClose}
-      />
-      
-      {/* 聚光灯区域 - 高亮时间轴底部圈数标签区域 */}
-      <div 
-        className="absolute bottom-3 left-3 right-[463px] h-[100px] pointer-events-none bg-transparent"
-        style={{
-          boxShadow: `
-            0 0 0 9999px rgba(0,0,0,0.85),
-            inset 0 0 80px 20px rgba(251,146,60,0.4),
-            0 0 100px 30px rgba(251,146,60,0.6),
-            0 0 150px 50px rgba(251,146,60,0.3)
-          `,
-          borderRadius: '12px',
-          animation: 'pulseStrong 2s ease-in-out infinite',
-        }}
-      >
-        {/* 内部边框高亮 */}
-        <div className="absolute inset-0 border-4 border-orange-400 rounded-xl animate-pulse" />
-        
-        {/* 区域内文字提示 */}
-        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-          <div className="bg-gradient-to-r from-orange-500 to-orange-600 text-white px-6 py-3 rounded-full shadow-2xl animate-bounce">
-            <div className="flex items-center gap-3">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" className="shrink-0">
-                <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-              <span className="font-bold text-base">👆 右键点击任意圈数标签选择导出</span>
-            </div>
-          </div>
-        </div>
-        
-        {/* 顶部箭头指示 */}
-        <div className="absolute -top-16 left-1/2 -translate-x-1/2 pointer-events-none">
-          <div className="flex flex-col items-center gap-2 animate-bounce">
-            <div className="bg-orange-500 text-white px-5 py-2 rounded-lg shadow-lg font-bold text-sm whitespace-nowrap">
-              在这里右键点击圈数 👇
-            </div>
-            <svg width="32" height="32" viewBox="0 0 24 24" fill="none">
-              <path d="M12 5L12 19M12 19L7 14M12 19L17 14" stroke="#fb923c" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </div>
-        </div>
-      </div>
-
-      {/* 指引气泡 - 定位在时间轴右上方，加大尺寸 */}
-      <div 
-        className="absolute bottom-[120px] right-[480px] pointer-events-auto animate-slideUp"
-        style={{ animationDelay: '0.3s', opacity: 0, animationFillMode: 'forwards' }}
-      >
-        <div className="relative bg-gradient-to-br from-orange-500 to-orange-600 text-white rounded-2xl shadow-2xl p-6 max-w-[360px] ring-4 ring-orange-400/50">
-          {/* 箭头指向时间轴 - 加粗 */}
-          <div className="absolute -bottom-4 left-1/2 -translate-x-1/2 w-0 h-0 border-l-[16px] border-l-transparent border-r-[16px] border-r-transparent border-t-[16px] border-t-orange-600" />
-          
-          <div className="flex items-start gap-4">
-            <div className="shrink-0 w-12 h-12 bg-white/30 rounded-full flex items-center justify-center animate-bounce shadow-lg">
-              <svg width="28" height="28" viewBox="0 0 24 24" fill="none">
-                <path d="M12 5L12 19M12 19L7 14M12 19L17 14" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </div>
-            <div className="flex-1">
-              <h3 className="font-bold text-lg mb-2 text-shadow">选择要导出的圈数</h3>
-              <p className="text-sm text-orange-50 leading-relaxed mb-4">
-                在下方时间轴的圈数标签上<span className="font-bold text-white bg-white/30 px-2 py-1 rounded ml-1 shadow-sm">右键点击</span>
-              </p>
-              <div className="flex items-center gap-3 text-sm text-orange-100 bg-white/10 p-3 rounded-lg">
-                <div className="flex items-center gap-1.5">
-                  <span className="inline-block w-5 h-5 bg-white/40 rounded border border-white/60" />
-                  <span>Lap1</span>
-                </div>
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" className="animate-pulse">
-                  <path d="M5 12h14M13 5l7 7-7 7" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                <div className="flex items-center gap-1.5">
-                  <span className="inline-block w-5 h-5 bg-orange-300 rounded ring-2 ring-white shadow-lg" />
-                  <span className="font-semibold">右键选择</span>
-                </div>
-              </div>
-            </div>
-          </div>
-          
-          <button
-            onClick={onClose}
-            className="absolute -top-3 -right-3 w-8 h-8 bg-white text-orange-600 rounded-full hover:bg-orange-50 transition shadow-xl flex items-center justify-center font-bold text-base hover:scale-110"
-          >
-            ✕
-          </button>
-        </div>
-      </div>
-
-      {/* CSS动画 */}
-      <style>{`
-        @keyframes fadeIn {
-          from { opacity: 0; }
-          to { opacity: 1; }
-        }
-        @keyframes slideUp {
-          from { 
-            opacity: 0;
-            transform: translateY(30px);
-          }
-          to { 
-            opacity: 1;
-            transform: translateY(0);
-          }
-        }
-        @keyframes pulseStrong {
-          0%, 100% { 
-            box-shadow: 
-              0 0 0 9999px rgba(0,0,0,0.85),
-              inset 0 0 80px 20px rgba(251,146,60,0.4),
-              0 0 100px 30px rgba(251,146,60,0.6),
-              0 0 150px 50px rgba(251,146,60,0.3);
-          }
-          50% { 
-            box-shadow: 
-              0 0 0 9999px rgba(0,0,0,0.85),
-              inset 0 0 120px 30px rgba(251,146,60,0.6),
-              0 0 150px 50px rgba(251,146,60,0.8),
-              0 0 200px 80px rgba(251,146,60,0.5);
-          }
-        }
-      `}</style>
-    </div>
-  )
 }
