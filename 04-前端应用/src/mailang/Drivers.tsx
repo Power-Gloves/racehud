@@ -1,0 +1,81 @@
+import {useEffect,useRef,useState} from 'react'
+import {parseTelemetryFile,extractVideoTelemetry,autoSync} from '../telemetry'
+import {zero,type Driver,type Run} from '../tracks/sessions'
+import type {Sample} from '../types'
+
+async function duration(url:string){
+ const el=document.createElement('video')
+ try{return await new Promise<number>((resolve,reject)=>{
+ el.preload='metadata'
+ el.onloadedmetadata=()=>Number.isFinite(el.duration)?resolve(el.duration):reject(Error('无法读取视频时长'))
+ el.onerror=()=>reject(Error('无法解码视频，请检查编码'))
+ el.src=url
+ })}finally{el.removeAttribute('src');el.load()}
+}
+export type Group={driver:Driver;runs:Run[]}
+export function Drivers({groups,save,remove,close}:{groups:Group[];save:(d:Driver)=>void;remove:(id:string)=>void;close:()=>void}){
+ const [index,edit]=useState(groups.length)
+ const current=groups[index]?.driver
+ const [log,setLog]=useState<File>(),[video,setVideo]=useState<File>()
+ const [name,rename]=useState(''),[params,change]=useState(zero)
+ const [busy,wait]=useState(false),[msg,status]=useState('')
+ const abort=useRef<AbortController>()
+ useEffect(()=>()=>abort.current?.abort(),[])
+ function select(i:number){
+  edit(i);setLog(undefined);setVideo(undefined);status('')
+  const d=groups[i]?.driver
+  rename(d?.name??'')
+  change(d?{videoShift:d.videoShift,clock:d.clock,x:d.x,y:d.y,drift:d.drift}:zero)
+ }
+ async function read(sync:boolean){
+  const ctl=abort.current=new AbortController()
+  let url=''
+  wait(true);status(sync?'正在比较加速度信号…':'正在检查赛道、圈次和视频覆盖…')
+  try{
+    if(sync&&video&&log){
+     const raw=await parseTelemetryFile(log)
+     const a=await autoSync(video,raw.samples,undefined,ctl.signal)
+     if(!a||a.score<.3||a.confidence<.1)throw Error('对齐置信度不足，请手动填写偏移')
+     change({...params,videoShift:+a.lagSeconds.toFixed(3)})
+     status('已估算偏移，置信度 '+Math.round(a.confidence*100)+'% ，请核对画面')
+     return
+    }
+    const id=current?.id??crypto.randomUUID()
+    const label=name.trim()||current?.name||'车手 '+(groups.length+1)
+    let d:Driver
+    if(current)d={...current,...params,name:label}
+    else{
+      let samples:Sample[]
+      if(log)samples=(await parseTelemetryFile(log)).samples
+      else if(video){
+       const vt=await extractVideoTelemetry(video)
+       if(!vt?.hasGps||!vt.samples?.length)throw Error('视频没有可用的内嵌 GPS，请选择 DLAP 或 VBO')
+       samples=vt.samples
+      }else throw Error('请选择日志或带 GPS 的视频')
+      if(video)url=URL.createObjectURL(video)
+      d={...params,id,name:label,samples,src:url||undefined,duration:url?await duration(url):0}
+    }
+    if(ctl.signal.aborted)return
+    if(!d.src)d.videoShift=0
+    if(!Object.values(params).every(Number.isFinite)||Math.hypot(d.x,d.y)>8||Math.abs(d.drift)>2000)throw Error('请检查参数，平移最多 8 m，漂移最多 ±2000 ppm')
+    save(d);url=''
+  }catch(e){status(e instanceof Error?e.message:'素材解析失败')}
+  finally{if(url)URL.revokeObjectURL(url);wait(false)}
+ }
+ return <div className="rh-shade"><section className="rh-card" role="dialog" aria-label="管理车手">
+ <header><h2>车手与素材</h2><button onClick={close}>关闭</button></header>
+ <fieldset disabled={busy}>
+ <div className="rh-chips">{groups.map(({driver:d,runs},i)=><button key={d.id} aria-pressed={index===i} onClick={()=>select(i)}>{d.name} · {runs.length} 圈</button>)}<button aria-pressed={!current} onClick={()=>select(groups.length)}>＋ 新车手</button></div>
+ <label>车手名称<input placeholder={'车手 '+(groups.length+1)} value={name} maxLength={14} onChange={e=>rename(e.target.value)}/></label>
+ {!current&&<div key={index}>
+ <label>GPS 日志<input type="file" accept=".dlap,.vbo" onChange={e=>setLog(e.target.files?.[0])}/></label>
+ <label>车载视频<input type="file" accept=".mp4,.mov" onChange={e=>setVideo(e.target.files?.[0])}/></label>
+ <small>可只选日志或 GoPro 视频。DJI 视频请配对外置日志。所有文件仅在本机读取。</small>
+ </div>}
+ {([['videoShift','视频偏移 · 秒'],['x','地图向右 · 米'],['y','地图向下 · 米'],['clock','比赛时钟修正 · 秒'],['drift','时钟漂移 · ppm']] as const).map(([k,label])=><label key={k}>{label}<input type="number" step="any" aria-label={label} disabled={k==='videoShift'&&!(video||current?.src)} value={params[k]} onChange={e=>change({...params,[k]:Number(e.target.value)})}/></label>)}
+ <small>视频偏移为 GPS 首点对应的视频秒数，晚开机填负值。地图平移按俯视底图坐标修正。时钟只影响比赛回放，正值使记录时间向后移。</small>
+ {msg&&<output>{msg}</output>}
+ <footer>{current&&index>0&&<button onClick={()=>remove(current.id)}>移除车手</button>}{log&&video&&<button onClick={()=>read(true)}>自动对齐</button>}<button className="ml-config" onClick={()=>read(false)}>{current?'保存校正':'加入对比'}</button></footer>
+ </fieldset></section></div>
+}
+

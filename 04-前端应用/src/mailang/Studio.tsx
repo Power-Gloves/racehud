@@ -1,3 +1,4 @@
+import {gpsOnly} from '../tracks/sessions'
 import { Duel } from './Duel'
 import type { Sample } from '../types'
 import { registerLaps } from './registration'
@@ -16,6 +17,7 @@ import './studio.css'
 
 type Props = {
   samples?: Sample[]
+  videoDuration?:number
   laps: ComparableLap[]
   url?: string
   onClose: () => void
@@ -115,7 +117,7 @@ function Graph({
   )
 }
 
-export default function Studio({ samples, laps, url, onClose }: Props) {
+export default function Studio({ samples, laps, url, onClose,videoDuration }: Props) {
   const host = useRef<HTMLDivElement>(null),
     video = useRef<HTMLVideoElement>(null)
   const engine = useRef<ReturnType<typeof createTrack>>()
@@ -145,6 +147,7 @@ export default function Studio({ samples, laps, url, onClose }: Props) {
   openRef.current = settingsOpen
   const [error, setError] = useState(''),
     [gpuError, setGpuError] = useState(false)
+  const [rawDemo,setRawDemo]=useState<Sample[]>()
   const [demo, setDemo] = useState<ComparableLap[]>()
   const [selected, choose] = useState<number>(),
     [elapsed, setTime] = useState(0)
@@ -171,6 +174,7 @@ export default function Studio({ samples, laps, url, onClose }: Props) {
           257910,
         )
         if (!items.length) throw Error()
+        setRawDemo(raw.samples)
         setDemo(items)
         if (new URLSearchParams(location.search).get('duel') === '1')
           setDual(true)
@@ -181,7 +185,8 @@ export default function Studio({ samples, laps, url, onClose }: Props) {
       })
     return () => ctl.abort()
   }, [local])
-  const items = demo ?? laps
+  const src = demo ? '/__mailang/video' : url
+  const items = useMemo(()=>demo??(!url&&samples?gpsOnly(samples):laps),[demo,url,samples,laps])
   const item =
     items.find((l) => l.lap.lapNum === selected) ??
     items.find((l) => l.lap.isBest) ??
@@ -256,8 +261,8 @@ export default function Studio({ samples, laps, url, onClose }: Props) {
   }, [item, t, mode, look, path, dual])
   function seek(f: number) {
     const v = video.current
-    if (!v || !item) return
-    v.currentTime = item.videoStartSec + duration * f
+    if(!item)return
+    if(v)v.currentTime = item.videoStartSec + duration * f
     setTime(duration * f)
   }
   useEffect(() => {
@@ -288,8 +293,20 @@ export default function Studio({ samples, laps, url, onClose }: Props) {
       v.pause()
     }
   }, [item, dual])
+  useEffect(()=>{if(!src){setPlaying(false);setTime(0)}},[src,item,dual])
+  useEffect(()=>{
+    if(src||!playing||dual||!item)return
+    if(elapsed>=duration){setPlaying(false);return}
+    let last=performance.now(),id=0
+    function tick(now:number){
+     const dt=Math.min(.25,Math.max(0,(now-last)/1000));last=now
+     setTime(t=>Math.min(duration,t+dt*rate));id=requestAnimationFrame(tick)
+    }
+    id=requestAnimationFrame(tick);return ()=>cancelAnimationFrame(id)
+  },[src,playing,rate,dual,item,elapsed>=duration])
   function toggle() {
     const v = video.current
+    if (!src) {if(elapsed>=duration)setTime(0);setPlaying(!playing);return}
     if (!v) return
     if (!v.paused) return v.pause()
     if (elapsed >= duration - 0.001) seek(0)
@@ -299,11 +316,10 @@ export default function Studio({ samples, laps, url, onClose }: Props) {
     setRate(n)
     if (video.current) video.current.playbackRate = n
   }
-  const src = demo ? '/__mailang/video' : url
-  if (dual && item && layout && src)
+  if (dual && item && layout)
     return (
       <Duel
-        items={items}
+        raw={rawDemo??samples} videoDuration={demo?2070.084:videoDuration} items={items}
         first={item}
         layout={layout}
         src={src}
@@ -356,7 +372,7 @@ export default function Studio({ samples, laps, url, onClose }: Props) {
             }}
           >
             <Icon name="camera" />
-            视频
+            {src?'视频':'数据'}
           </button>
           <button
             aria-pressed={graphVisible}
@@ -372,7 +388,7 @@ export default function Studio({ samples, laps, url, onClose }: Props) {
         </div>
         <div>
           <button
-            disabled={!layout || !src || items.length < 2}
+            disabled={!layout || !item}
             onClick={() => {
               video.current?.pause()
               setSettingsOpen(false)
@@ -473,9 +489,9 @@ export default function Studio({ samples, laps, url, onClose }: Props) {
           <nav>
             <b>
               <Icon name="camera" />
-              车载画面
+              {src?'车载画面':'GPS 复盘'}
             </b>
-            {item && (
+            {item && src && (
               <>
                 <small>第 {item.lap.lapNum} 圈</small>
                 <button
@@ -489,8 +505,8 @@ export default function Studio({ samples, laps, url, onClose }: Props) {
           </nav>
           {item && sample ? (
             <>
-              <video
-                src={demo ? '/__mailang/video' : url}
+              {src?<video
+                src={src}
                 ref={video}
                 muted={muted}
                 playsInline
@@ -498,7 +514,7 @@ export default function Studio({ samples, laps, url, onClose }: Props) {
                 onPlay={() => setPlaying(true)}
                 onLoadedMetadata={() => seek(elapsed / duration)}
                 onError={() => setError('视频加载失败，请检查文件。')}
-              />
+              />:<div className="rh-gps"><strong>第 {item.lap.lapNum} 圈</strong><h2>{clock(item.lap.lapTime)}</h2><small>仅 GPS · {items.length} 个完整圈</small></div>}
               <div className="ml-telemetry">
                 <b>
                   <Icon name="target" />
@@ -546,7 +562,7 @@ export default function Studio({ samples, laps, url, onClose }: Props) {
             <p>
               {local
                 ? '正在读取麦浪日志…'
-                : '返回工作台，加载视频和 GPS，完成对齐后即可回放完整圈。'}
+                : '返回工作台，导入 DLAP、VBO 或带 GPS 的视频，需要两次过线才能回放完整圈。'}
             </p>
           )}
           {error && <p role="alert">{error}</p>}

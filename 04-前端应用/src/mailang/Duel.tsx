@@ -1,9 +1,15 @@
+import {Analysis} from './Analysis'
+import {sectors,review,type Sector} from '../tracks/sectors'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { identify, catalog } from '../tracks/catalog'
-import { progress, sameGate, compareAt } from '../tracks/comparison'
+import { catalog } from '../tracks/catalog'
+import { compareAt } from '../tracks/comparison'
 import type { ComparableLap } from '../telemetry/lapCompare'
 import { interpolateSampleAt } from '../telemetry/laps'
-import { prepareReplay } from './replay'
+import { Drivers,type Group } from './Drivers'
+import { best,driverLaps, validRuns, makeRun,zero,type Driver,type Run } from '../tracks/sessions'
+import type {Sample} from '../types'
+import {GPlot} from './Instruments'
+import './review.css'
 import type { Look } from './Appearance'
 import { createTrack } from './scene'
 import { Icon, MiniMap } from './Instruments'
@@ -21,70 +27,70 @@ type Props = {
   items: ComparableLap[]
   first: ComparableLap
   layout: (typeof catalog)[number]
-  src: string
+  src?: string
+  raw?: Sample[]
+  videoDuration?:number
   look: Look
   models: Model[]
   back: () => void
 }
-function entry(
-  item: ComparableLap,
-  layout: Props['layout'],
-  mode: Look['smoothing'],
-) {
-  const replay = prepareReplay(item.samples, layout)
-  const axis = progress(item.lap, layout.length, replay.points, replay.matches)
-  if (axis) return { item, axis, path: replay.path(mode) }
-}
-type Run = NonNullable<ReturnType<typeof entry>>
 function read(run: Run, t: number) {
   return interpolateSampleAt(run.item.samples, run.item.lap.startT + 1000 * t)!
 }
 
 export function Duel(props: Props) {
   const { first, layout, items, look, back } = props
-  const runs = useMemo(() => {
-    const a = entry(first, layout, look.smoothing)
-    if (!a) return []
-    return items.flatMap((item) => {
-      if (item === first) return [a]
-      if (identify(item.samples) !== layout) return []
-      const b = entry(item, layout, look.smoothing)
-      return b && sameGate(a.axis, b.axis) ? [b] : []
-    })
-  }, [first, layout, items, look.smoothing])
-  if (runs.length < 2)
-    return (
-      <section className="ml-studio duel">
-        <header className="ml-bar">
-          <button onClick={back}>返回单车</button>
-        </header>
-        <p>
-          需要同一赛道、同一计时线的两圈连续定位数据。请检查断采或重新选择圈次。
-        </p>
-      </section>
-    )
-  return <Player {...props} runs={runs} />
+  const [groups,setGroups]=useState<Group[]>(()=>{
+    const samples=props.raw??items.flatMap(i=>i.samples.slice(0,-1)).concat(items[items.length-1].samples.slice(-1))
+    const driver:Driver={...zero,name:'本站',id:'base',samples,src:props.src,duration:props.videoDuration??Math.max(...items.map(i=>i.videoEndSec))+.001,videoShift:props.src?first.videoStartSec-(first.lap.startT-samples[0].t)/1000:0}
+    const ref=makeRun(first,layout,look.smoothing,driver)
+    return [{driver,runs:ref?validRuns(items,layout,look.smoothing,driver,ref.axis):[]}]
+  })
+  const urls=useRef(new Set<string>())
+  useEffect(()=>()=>{urls.current.forEach(url=>URL.revokeObjectURL(url))},[])
+  const base=groups[0].runs
+  const ref=useRef((base.find(r=>r.item===first)??base[0])?.axis)
+  const [manage,open]=useState(false)
+  const [choice,pick]=useState<Run[]>()
+  const [version,reset]=useState(0)
+  const runs=groups.flatMap(g=>g.runs)
+  function apply(next:Group[],selected?:Run[]){
+    setGroups(next);pick(selected);open(false);reset(n=>n+1)
+  }
+  function save(d:Driver){
+    const next=validRuns(driverLaps(d,layout,ref.current.origin),layout,look.smoothing,d,ref.current)
+    if(!next.length)throw Error('未找到可比较的完整圈，请检查赛道、视频偏移、定位断采与过线次数')
+    const g={driver:d,runs:next}
+    const editing=groups.some(x=>x.driver.id===d.id)
+    const updated=editing?groups.map(x=>x.driver.id===d.id?g:x):[...groups,g]
+    if(!editing&&d.src)urls.current.add(d.src)
+    const other=updated.find(x=>x!==g)
+    apply(updated,other?(d.id==='base'?[best(next),best(other.runs)]:[best(other.runs),best(next)]):undefined)
+  }
+  function remove(id:string){
+    const url=groups.find(g=>g.driver.id===id)?.driver.src
+    if(url&&urls.current.delete(url))URL.revokeObjectURL(url)
+    apply(groups.filter(g=>g.driver.id!==id))
+  }
+  return <>
+   {runs.length<2?<section className="ml-studio duel"><header className="ml-bar"><button onClick={back}>返回单车</button></header>
+    <p>{runs.length?'只有一个有效圈，可以再加入一位车手。':'所选圈定位不连续或无法匹配，请返回选择其他圈次。'}</p>
+    {runs.length>0&&<button onClick={()=>open(true)}>车手管理</button>}</section>:
+   <Player key={version} {...props} runs={runs} groups={groups} choice={choice} manage={()=>open(true)} />}
+   {manage&&<div className="ml-studio rh-modal"><Drivers groups={groups} save={save} remove={remove} close={()=>open(false)}/></div>}
+  </>
 }
 
-function Player({
-  runs,
-  first,
-  layout,
-  src,
-  look,
-  models,
-  back,
-}: Props & { runs: Run[] }) {
+function Player({runs,groups,choice,manage,first,layout,look,models,back}: Props & { runs:Run[];groups:Group[];choice?:Run[];manage:()=>void }) {
   const host = useRef<HTMLDivElement>(null),
     scene = useRef<ReturnType<typeof createTrack>>()
   const videos = useRef<(HTMLVideoElement | null)[]>([])
-  const [a, setA] = useState(() => runs.find((r) => r.item === first)!)
-  const [b, setB] = useState(
-    () =>
-      runs.find((r) => r.item.lap.lapNum === 12 && r.item !== first) ??
-      runs.find((r) => r.item !== first)!,
-  )
+  const [a,setA]=useState(()=>choice?.[0]??runs.find(r=>r.item===first)??best(groups[0].runs))
+  const [b,setB]=useState(()=>choice?.[1]??(groups.length>1?best(groups[1].runs):runs.find(r=>r.item.lap.lapNum===12&&r!==a)??runs.find(r=>r!==a)!))
   const pair = useMemo(() => [a, b], [a, b])
+  const [analysis,inspect]=useState(false),[loop,repeat]=useState(false),[selected,select]=useState<Sector>(),[sort,order]=useState(0)
+  const parts=useMemo(()=>sectors(layout,groups[0].runs[0].axis.origin),[layout,groups])
+  const data=useMemo(()=>review(parts,pair,runs),[parts,pair,runs])
   const [time, setTime] = useState(0),
     [playing, play] = useState(false),
     [rate, setRate] = useState(1)
@@ -122,10 +128,19 @@ function Player({
   const limit = distance
     ? a.axis.duration
     : Math.max(a.axis.duration, b.axis.duration)
+  const windowStart=selected?Math.max(0,a.axis.timeAt(selected.start)-3):0
+  const windowEnd=selected?Math.min(limit,a.axis.timeAt(selected.end)+3):limit
+  function chooseSector(s?:Sector){
+    select(s);repeat(!!s);play(false)
+    if(s){setDistance(true);setTime(Math.max(0,a.axis.timeAt(s.start)-3))}
+  }
   const current = compareAt(a.axis, b.axis, time, distance)
   const fraction = distance ? current.s / layout.length : time / limit
-  const jump = (f: number) =>
-    setTime(distance ? a.axis.timeAt(f * layout.length) : f * limit)
+  const jump=(f:number)=>{
+    const t=distance?a.axis.timeAt(f*layout.length):f*limit
+    if(t<windowStart||t>=windowEnd)repeat(false)
+    setTime(t)
+  }
   const samples = pair.map((r, i) => read(r, current.times[i]))
   const times = pair.map((r, i) =>
     Math.min(r.item.lap.endT, r.item.lap.startT + 1000 * current.times[i]),
@@ -195,13 +210,13 @@ function Player({
     function tick(now: number) {
       const dt = Math.max(0, Math.min(0.25, (now - last) / 1000))
       last = now
-      if (videos.current.every((v) => v && v.readyState >= 2 && !v.seeking))
-        setTime((t) => Math.min(limit, t + dt * rate))
+      if (videos.current.every((v) => !v || (v.readyState >= 2 && !v.seeking)))
+        setTime(t=>loop&&(t+dt*rate>=windowEnd||t<windowStart)?windowStart:Math.min(limit,t+dt*rate))
       id = requestAnimationFrame(tick)
     }
     id = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(id)
-  }, [playing, rate, limit])
+  }, [playing, rate, limit,loop,windowStart,windowEnd])
   useEffect(() => {
     if (time >= limit && playing) play(false)
   }, [time, limit, playing])
@@ -251,6 +266,7 @@ function Player({
   const restart = (x: Run, y: Run) => {
     play(false)
     setTime(0)
+    select(undefined);repeat(false)
     setA(x)
     setB(y)
   }
@@ -296,6 +312,8 @@ function Player({
           ))}
         </div>
         <div>
+          <button aria-pressed={analysis} onClick={()=>{inspect(!analysis);repeat(false);select(undefined)}}>分段分析</button>
+          <button onClick={()=>{play(false);manage()}}>车手管理</button>
           <button onClick={() => restart(b, a)}>⇄ 交换 A/B</button>
           <button
             className="ml-config"
@@ -472,23 +490,28 @@ function Player({
             </div>
           )}
         </section>
-        <section className="duel-videos">
+        {analysis&&<Analysis data={data} pair={pair} layout={layout} selected={selected} select={chooseSector} loop={loop} repeat={repeat} sort={sort} order={order} close={()=>{inspect(false);repeat(false);select(undefined)}}/>}
+        <section className="duel-videos" style={analysis?{display:'none'}:undefined}>
           {pair.map((r, i) => (
             <div className="duel-feed" key={i}>
               <nav>
                 <b style={{ background: colors[i] }}>{i ? 'B' : 'A'}</b>
+                {groups.length>1&&<select className="rh-name" aria-label={(i?'B':'A')+' 车手'} value={r.driver.id} onChange={e=>{
+                 const x=best(groups.find(g=>g.driver.id===e.target.value)!.runs.filter(k=>k!==pair[1-i]))
+                 if(i)restart(a,x);else restart(x,b)
+                }}>{groups.map(g=><option key={g.driver.id} value={g.driver.id} disabled={!g.runs.some(k=>k!==pair[1-i])}>{g.driver.name}</option>)}</select>}
                 <select
                   aria-label={(i ? 'B' : 'A') + ' 圈次'}
                   value={r.item.lap.lapNum}
                   onChange={(e) => {
                     const x = runs.find(
-                      (k) => k.item.lap.lapNum === +e.target.value,
+                      (k) => k.driver===r.driver&& k.item.lap.lapNum === +e.target.value,
                     )!
                     if (i) restart(a, x)
                     else restart(x, b)
                   }}
                 >
-                  {runs.map((x) => (
+                  {runs.filter(x=>x.driver===r.driver).map((x) => (
                     <option
                       key={x.item.lap.lapNum}
                       disabled={x === pair[1 - i]}
@@ -501,14 +524,14 @@ function Player({
                 </select>
                 <button
                   aria-label={(i ? 'B' : 'A') + ' 声音'}
-                  aria-pressed={audio === i}
+                  disabled={!r.driver.src} aria-pressed={audio === i}
                   onClick={() => setAudio(audio === i ? -1 : i)}
                 >
                   <Icon name={audio === i ? 'sound' : 'mute'} />
                 </button>
               </nav>
-              <video
-                src={src}
+              {r.driver.src?<video key={r.driver.id}
+                src={r.driver.src}
                 ref={(v) => {
                   videos.current[i] = v
                 }}
@@ -519,7 +542,7 @@ function Player({
                   play(false)
                   setError('视频加载失败')
                 }}
-              />
+              />:<div className="rh-gps"><GPlot samples={r.item.samples} sample={samples[i]}/><small>仅 GPS · 加速度分布</small></div>}
               <footer>
                 <strong style={{ color: colors[i] }}>
                   {samples[i].speed.toFixed(1)} <small>km/h</small>
@@ -536,7 +559,7 @@ function Player({
         <section className="ml-log">
           <nav>
             <div className="ml-transport">
-              <button aria-label="回到起点" onClick={() => setTime(0)}>
+              <button aria-label="回到起点" onClick={() => setTime(loop?windowStart:0)}>
                 <Icon name="prev" />
               </button>
               <button
@@ -547,6 +570,7 @@ function Player({
                 <Icon name={playing ? 'pause' : 'play'} />
               </button>
             </div>
+            {analysis&&<div className="rh-actions">{[-1,1].map(n=><button key={n} onClick={()=>{play(false);setTime(Math.max(0,Math.min(limit,time+n/30)))}}>{n<0?'−': '+'} 1/30 s</button>)}</div>}
             <div className="ml-segments ml-rates">
               {[0.25, 0.5, 1, 1.5, 2].map((n) => (
                 <button
