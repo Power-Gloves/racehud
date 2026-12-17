@@ -48,6 +48,7 @@ export function createTrack(
     const far = m > 70
     const used: { x: number; y: number }[] = []
     for (const car of actors) {
+      const far=camera.position.distanceTo(car.vehicle.position)>70
       if (car.lab.current) car.lab.current.visible = !far
       car.kart.visible = !car.lab.current || far
       car.driverMount.visible = !far
@@ -62,7 +63,7 @@ export function createTrack(
       tag.hidden = Math.abs(q.x) > 1 || Math.abs(q.y) > 1 || Math.abs(q.z) > 1
       const x = ((q.x + 1) * host.clientWidth) / 2
       let y = ((1 - q.y) * host.clientHeight) / 2 - 9
-      if (used.some((u) => Math.abs(x - u.x) < 87 && Math.abs(y - u.y) < 26))
+      while (used.some((u) => Math.abs(x - u.x) < 87 && Math.abs(y - u.y) < 26))
         y -= 29
       used.push({ x, y })
       tag.style.left = x + 'px'
@@ -348,6 +349,7 @@ export function createTrack(
       pose,
       opacity,
       label,
+      hide:()=>{vehicle.visible=trail.visible=ground.visible=false},
       resetTint: () => {
         tint = undefined
       },
@@ -380,7 +382,9 @@ export function createTrack(
     controls.update()
     render()
   }
+  let filming=false
   const resize = new ResizeObserver(() => {
+    if(filming)return
     const { clientWidth: w, clientHeight: h } = host
     if (!w || !h) return
     camera.aspect = w / h
@@ -482,10 +486,16 @@ export function createTrack(
       autoDistance = 0
       cameraTarget = target
     }
+    while(actors.length<frames.length){
+      const car=actor(new T.Color(frames[actors.length].look.color).getHex())
+      car.trail.material.uniforms.viewport.value.set(host.clientWidth,host.clientHeight)
+      actors.push(car)
+    }
     ghostOn = ghost
     settings = frames[0].look
     actors.forEach((car, i) => {
       const f = frames[i]
+      if(!f){car.hide();return}
       const m = car.pose(f.samples, f.time, f.look, f.path, i === 0)
       car.label.textContent =
         f.name + '  ' + (m?.speed ?? 0).toFixed(0) + ' km/h'
@@ -502,6 +512,35 @@ export function createTrack(
   }
   view('全景')
   return {
+    // 编码期间复用当前渲染器，固定输出像素，避免创建第二套 4K 纹理和车模。
+    capture(width:number,height:number){
+      const prior={mode,position:camera.position.clone(),target:controls.target.clone(),ratio:renderer.getPixelRatio(),last:last?.clone(),previousYaw,autoDistance,cameraTarget}
+      function size(w:number,h:number,ratio:number){
+        renderer.setPixelRatio(ratio)
+        renderer.setSize(w,h,false)
+        camera.aspect=w/h;camera.updateProjectionMatrix()
+        actors.forEach(car=>car.trail.material.uniforms.viewport.value.set(w,h))
+      }
+      filming=true
+      controls.enabled=false
+      function restore(){
+        filming=false;controls.enabled=true
+        if(dead)return
+        size(host.clientWidth,host.clientHeight,prior.ratio)
+        renderer.setSize(host.clientWidth,host.clientHeight)
+        view(prior.mode)
+        camera.position.copy(prior.position);controls.target.copy(prior.target)
+        last=prior.last;previousYaw=prior.previousYaw;autoDistance=prior.autoDistance;cameraTarget=prior.cameraTarget
+        controls.update()
+      }
+      try{size(width,height,1)}catch(e){restore();throw e}
+      return {restore,canvas:renderer.domElement,valid:()=>!dead&&!renderer.getContext().isContextLost(),keyframe:(a:number[],b:number[],k:number)=>{
+        camera.position.fromArray(a).lerp(new T.Vector3().fromArray(b),k)
+        controls.target.fromArray(a,3).lerp(new T.Vector3().fromArray(b,3),k)
+        controls.update();render()
+      }}
+    },
+    cameraPose:()=>[...camera.position.toArray(),...controls.target.toArray()],
     select: lab.select,
     multi,
     async selectCar(

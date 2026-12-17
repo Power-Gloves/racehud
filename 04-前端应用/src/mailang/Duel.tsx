@@ -1,3 +1,6 @@
+import {Movie} from './Movie'
+import type {Key} from './film'
+import {Race} from './Race'
 import {Analysis} from './Analysis'
 import {sectors,review,type Sector} from '../tracks/sectors'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -50,6 +53,7 @@ export function Duel(props: Props) {
   useEffect(()=>()=>{urls.current.forEach(url=>URL.revokeObjectURL(url))},[])
   const base=groups[0].runs
   const ref=useRef((base.find(r=>r.item===first)??base[0])?.axis)
+  const [racing,watch]=useState(false)
   const [manage,open]=useState(false)
   const [choice,pick]=useState<Run[]>()
   const [version,reset]=useState(0)
@@ -76,18 +80,24 @@ export function Duel(props: Props) {
    {runs.length<2?<section className="ml-studio duel"><header className="ml-bar"><button onClick={back}>返回单车</button></header>
     <p>{runs.length?'只有一个有效圈，可以再加入一位车手。':'所选圈定位不连续或无法匹配，请返回选择其他圈次。'}</p>
     {runs.length>0&&<button onClick={()=>open(true)}>车手管理</button>}</section>:
-   <Player key={version} {...props} runs={runs} groups={groups} choice={choice} manage={()=>open(true)} />}
+   racing?<Race layout={layout} groups={groups} look={look} close={()=>watch(false)} manage={()=>open(true)}/>:<Player race={()=>watch(true)} key={version} {...props} runs={runs} groups={groups} choice={choice} manage={()=>open(true)} />}
    {manage&&<div className="ml-studio rh-modal"><Drivers groups={groups} save={save} remove={remove} close={()=>open(false)}/></div>}
   </>
 }
 
-function Player({runs,groups,choice,manage,first,layout,look,models,back}: Props & { runs:Run[];groups:Group[];choice?:Run[];manage:()=>void }) {
+function Player({runs,race,groups,choice,manage,first,layout,look,models,back}: Props & { race:()=>void;runs:Run[];groups:Group[];choice?:Run[];manage:()=>void }) {
   const host = useRef<HTMLDivElement>(null),
     scene = useRef<ReturnType<typeof createTrack>>()
   const videos = useRef<(HTMLVideoElement | null)[]>([])
   const [a,setA]=useState(()=>choice?.[0]??runs.find(r=>r.item===first)??best(groups[0].runs))
   const [b,setB]=useState(()=>choice?.[1]??(groups.length>1?best(groups[1].runs):runs.find(r=>r.item.lap.lapNum===12&&r!==a)??runs.find(r=>r!==a)!))
   const pair = useMemo(() => [a, b], [a, b])
+  const [movie,exporting]=useState(false),[keys,record]=useState<Key[]>([])
+  function keyframe(){
+   if(!scene.current)return
+   play(false)
+   record([...keys.filter(k=>Math.abs(k.time-time)>.001),{time,pose:scene.current.cameraPose()}].sort((a,b)=>a.time-b.time))
+  }
   const [analysis,inspect]=useState(false),[loop,repeat]=useState(false),[selected,select]=useState<Sector>(),[sort,order]=useState(0)
   const parts=useMemo(()=>sectors(layout,groups[0].runs[0].axis.origin),[layout,groups])
   const data=useMemo(()=>review(parts,pair,runs),[parts,pair,runs])
@@ -132,7 +142,7 @@ function Player({runs,groups,choice,manage,first,layout,look,models,back}: Props
   const windowEnd=selected?Math.min(limit,a.axis.timeAt(selected.end)+3):limit
   function chooseSector(s?:Sector){
     select(s);repeat(!!s);play(false)
-    if(s){setDistance(true);setTime(Math.max(0,a.axis.timeAt(s.start)-3))}
+    if(s){if(!distance)record([]);setDistance(true);setTime(Math.max(0,a.axis.timeAt(s.start)-3))}
   }
   const current = compareAt(a.axis, b.axis, time, distance)
   const fraction = distance ? current.s / layout.length : time / limit
@@ -267,6 +277,7 @@ function Player({runs,groups,choice,manage,first,layout,look,models,back}: Props
     play(false)
     setTime(0)
     select(undefined);repeat(false)
+    record([])
     setA(x)
     setB(y)
   }
@@ -304,6 +315,7 @@ function Player({runs,groups,choice,manage,first,layout,look,models,back}: Props
               aria-pressed={distance === !!i}
               onClick={() => {
                 setTime(Math.min(time, a.axis.duration))
+                if(distance!==!!i)record([])
                 setDistance(!!i)
               }}
             >
@@ -312,6 +324,8 @@ function Player({runs,groups,choice,manage,first,layout,look,models,back}: Props
           ))}
         </div>
         <div>
+          <button onClick={()=>{play(false);exporting(true)}}>三维导出</button>
+          <button onClick={race}>比赛回放</button>
           <button aria-pressed={analysis} onClick={()=>{inspect(!analysis);repeat(false);select(undefined)}}>分段分析</button>
           <button onClick={()=>{play(false);manage()}}>车手管理</button>
           <button onClick={() => restart(b, a)}>⇄ 交换 A/B</button>
@@ -325,6 +339,18 @@ function Player({runs,groups,choice,manage,first,layout,look,models,back}: Props
           </button>
         </div>
       </header>
+      {movie&&<Movie limit={limit} start={windowStart} end={windowEnd} keys={keys} close={()=>exporting(false)} render={async(shot,signal,update)=>{
+         const {film}=await import('./film')
+         const {downloadBlob}=await import('../export/exporter')
+         const engine=scene.current
+         if(!engine||signal.aborted)return
+         try{
+          const blob=await film(engine,pair,options.map(o=>({...o,seconds,enabled:seconds>0,marker:false})),distance,ghost,shot,signal,update)
+          downloadBlob(blob,'RaceHUD-L'+a.item.lap.lapNum+'-L'+b.item.lap.lapNum+'.mp4')
+         }finally{
+          if(scene.current===engine)engine.multi(pair.map((r,i)=>({samples:r.item.samples,time:times[i],path:r.path,name:i?'B':'A',look:{...options[i],seconds,enabled:seconds>0,marker:labels}})),view-1,ghost)
+         }
+       }}/>}
       <main data-chart="true">
         <section className="ml-track">
           <div
@@ -355,7 +381,8 @@ function Player({runs,groups,choice,manage,first,layout,look,models,back}: Props
             second={positions[1]}
           />
           <aside>
-            <small>拖动旋转　滚轮缩放</small>
+            <button onClick={keyframe}>＋ 关键帧{keys.length?' · '+keys.length:''}</button>
+            {!!keys.length&&<button onClick={()=>record([])}>清空镜头</button>}
           </aside>
           <div className="duel-gap">
             <div>

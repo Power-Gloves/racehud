@@ -40,3 +40,7 @@
 .duel .ml-bar>div:last-child{gap:5px}
 .duel .ml-bar>div:last-child button{padding:0 9px}
 .duel .ml-bar>div:last-child button[aria-pressed=true]{background:#0a84ff}
+.rh-panel .rh-standing,.rh-grid{display:flex;width:100%;justify-content:space-between;align-items:center;gap:6px;padding:0 9px;height:39px;margin:4px 0;background:#19191b}
+.rh-grid{background:none}
+.rh-panel .rh-standing[aria-pressed=true]{outline:1px solid #0a84ff}
+.rh-grid+header{margin-top:20px}
