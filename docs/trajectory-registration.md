@@ -1,5 +1,7 @@
 # 多赛道、多车轨迹定位分析
 
+本文记录重构前的算法行为。新架构及测试结果见 [定位架构](track-positioning.md)。
+
 ## 已验证的问题
 
 本次只做算法审计，未修改线上或本地回放逻辑。现有 registerLaps 导入麦浪专用 pixel、road，使用固定的 15 像素/米、8 米横向搜索上限及 2.5 米平移上限。每个断面用当前加载圈的中位数作为基准，随后按圈拟合常量平移。Huber 权重能降低局部异常的影响，不能判断偏差来自地图、设备还是驾驶。候选交点取离中心线最近的一个，缺少沿程顺序约束。最少五圈只检查输入数量，缺失过多的圈在生成参考之后才被过滤。
@@ -40,4 +42,3 @@
 & .\node_modules\.bin\esbuild.cmd tests/registration-audit.ts --bundle --platform=node --outfile="$env:TEMP/racehud-registration.cjs"
 node --experimental-global-webcrypto "$env:TEMP/racehud-registration.cjs" (Get-ChildItem D:/myApp/kart/*/*.dlap).FullName
 ```
-

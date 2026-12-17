@@ -571,7 +571,7 @@ export default function App() {
 
       {/* 分析页与拖放 */}
       {studio && <Suspense fallback={<div className="fixed inset-0 z-50 bg-bg">载入赛道…</div>}>
-        <Studio laps={comparableLaps} url={video?.url} onClose={() => setStudio(false)} />
+        <Studio samples={data?.samples} laps={comparableLaps} url={video?.url} onClose={() => setStudio(false)} />
       </Suspense>}
       {showLapCompare && video && comparableLaps.length >= 2 && <LapCompare videoUrl={video.url} laps={comparableLaps} unit={settings.unit} onClose={() => setShowLapCompare(false)} />}
       {dragHover && (

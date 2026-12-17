@@ -1,4 +1,4 @@
-import { pixel, road } from './model'
+import { pixel, road } from '../tracks/mailang'
 import type { Sample } from '../types'
 
 // 航拍坐标中的等间隔断面，沿法向比较各圈，避免把圈速差当成位置差。
@@ -43,7 +43,14 @@ export function registerLaps(laps: { samples: Sample[] }[]) {
   const result = new Map<Sample[], { x: number; y: number }>()
   if (laps.length < 5) return result
   const rows = laps.map((l) => crossings(l.samples))
-  const ref = sections.map((_, i) => median(rows.map((row) => row[i])))
+  const complete = rows.filter(
+    (row) => row.filter(Number.isFinite).length >= sections.length * 0.85,
+  )
+  if (complete.length < 5) return result
+  const ref = sections.map((_, i) => {
+    const data = complete.map((row) => row[i]).filter(Number.isFinite)
+    return data.length >= 5 ? median(data) : NaN
+  })
   rows.forEach((row, j) => {
     const d = row.map((a, i) => a - ref[i])
     if (d.filter(Number.isFinite).length < sections.length * 0.85) return

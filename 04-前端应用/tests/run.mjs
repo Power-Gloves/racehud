@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 const dir = await mkdtemp(join(tmpdir(), 'racehud-test-'))
 try {
-  for (const entry of ['tests/regression.ts', 'tests/storage-regression.ts']) {
+  for (const entry of ['tests/regression.ts', 'tests/storage-regression.ts', 'tests/positioning.ts']) {
   const result = await build({ entryPoints: [entry], bundle: true, platform: 'node', format: 'cjs', write: false })
   const file = join(dir, 'regression.cjs')
   await writeFile(file, result.outputFiles[0].contents)

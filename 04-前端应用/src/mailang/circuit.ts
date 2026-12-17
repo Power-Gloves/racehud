@@ -1,11 +1,12 @@
 import { buildKerbs } from './kerb'
 import * as T from 'three'
-import { road } from './model'
+import type { Track } from '../tracks/coordinates'
 
 export const point = (x: number, z: number, h = 0) =>
   new T.Vector3((x - 2048) / 15, h, (z - 1152) / 15)
 
-export function buildCircuit(scene: T.Scene, anisotropy: number) {
+export function buildCircuit(scene: T.Scene, anisotropy: number, track: Track) {
+  const road = track.sections
   let seed = 43
   function rand() {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
@@ -81,22 +82,13 @@ export function buildCircuit(scene: T.Scene, anisotropy: number) {
     }
     c.stroke()
   })
-  const curve = new T.CatmullRomCurve3(
-    road.map(([x, z]) => point(x, z)),
-    true,
+  const count = road.length
+  const dots = road.map(({ x, y }) => new T.Vector3(x, 0, y))
+  const length = dots.reduce(
+    (sum, p, i) => sum + p.distanceTo(dots[(i + 1) % count]),
+    0,
   )
-  curve.arcLengthDivisions = 4096
-  const count = 2400,
-    length = curve.getLength()
-  const dots = curve.getSpacedPoints(count)
-  dots.pop()
-  // 与中心线共享弧长参数，在相邻航拍断面之间插值。
-  const halfWidths = dots.map((_, i) => {
-    const u = curve.getUtoTmapping(i / count, 0) * road.length
-    const j = Math.floor(u),
-      f = u - j
-    return (road[j][2] * (1 - f) + road[(j + 1) % road.length][2] * f) / 30
-  })
+  const halfWidths = road
   const at = (i: number) => dots[(i + count) % count]
   const dirs = dots.map((_, i) =>
     at(i + 1)
@@ -111,7 +103,7 @@ export function buildCircuit(scene: T.Scene, anisotropy: number) {
   function offset(i: number, d: number, h: number) {
     const a = at(i),
       v = dirs[i % count]
-    d += Math.sign(d) * (halfWidths[i % count] - 4.85)
+    d += Math.sign(d) * (halfWidths[i % count][d > 0 ? 'left' : 'right'] - 4.85)
     return new T.Vector3(a.x + v.z * d, h, a.z - v.x * d)
   }
   // 全部带状网格沿同一条等距采样的闭合中心线生成。
@@ -223,34 +215,36 @@ export function buildCircuit(scene: T.Scene, anisotropy: number) {
   }
   scene.add(poles, foot, net, rail)
 
-  const start = paint(1024, 256, (c) => {
-    for (let i = 0; i < 24; i++)
-      for (let j = 0; j < 3; j++) {
-        c.fillStyle = (i + j) % 2 ? '#fff' : '#141a20'
-        c.fillRect(j * 10, (i * 256) / 24, 10, 11)
+  if (track.id === 'mailang') {
+    const start = paint(1024, 256, (c) => {
+      for (let i = 0; i < 24; i++)
+        for (let j = 0; j < 3; j++) {
+          c.fillStyle = (i + j) % 2 ? '#fff' : '#141a20'
+          c.fillRect(j * 10, (i * 256) / 24, 10, 11)
+        }
+      c.strokeStyle = '#f2f5ef'
+      c.lineWidth = 3
+      for (let i = 0; i < 10; i++) {
+        const x = 90 + i * 94,
+          y = i % 2 ? 40 : 160
+        c.beginPath()
+        c.moveTo(x + 44, y)
+        c.lineTo(x, y)
+        c.lineTo(x, y + 54)
+        c.lineTo(x + 44, y + 54)
+        c.stroke()
       }
-    c.strokeStyle = '#f2f5ef'
-    c.lineWidth = 3
-    for (let i = 0; i < 10; i++) {
-      const x = 90 + i * 94,
-        y = i % 2 ? 40 : 160
-      c.beginPath()
-      c.moveTo(x + 44, y)
-      c.lineTo(x, y)
-      c.lineTo(x, y + 54)
-      c.lineTo(x + 44, y + 54)
-      c.stroke()
-    }
-  })
-  const grid = new T.Mesh(
-    new T.PlaneGeometry(54, 8.4),
-    new T.MeshBasicMaterial({ map: start, transparent: true }),
-  )
-  grid.rotation.order = 'YXZ'
-  grid.rotation.y = -0.013
-  grid.rotation.x = -Math.PI / 2
-  grid.position.set(-15.3, 0.086, 50.88)
-  scene.add(grid)
+    })
+    const grid = new T.Mesh(
+      new T.PlaneGeometry(54, 8.4),
+      new T.MeshBasicMaterial({ map: start, transparent: true }),
+    )
+    grid.rotation.order = 'YXZ'
+    grid.rotation.y = -0.013
+    grid.rotation.x = -Math.PI / 2
+    grid.position.set(-15.3, 0.086, 50.88)
+    scene.add(grid)
+  }
   // 场外和宽阔的内场用低多边形树丛收边，避免侵入护网。
   const trees: { x: number; z: number; r: number }[] = []
   for (let i = 0; i < 2400; i++) {

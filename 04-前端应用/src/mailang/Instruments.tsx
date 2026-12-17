@@ -1,5 +1,5 @@
 import { memo, useMemo } from 'react'
-import { pixel, road } from './model'
+import type { Track } from '../tracks/coordinates'
 import type { Sample } from '../types'
 
 const icons = {
@@ -38,42 +38,59 @@ export function Icon({ name }: { name: keyof typeof icons }) {
     </svg>
   )
 }
-const route = 'M' + road.map(([x, y]) => x + ' ' + y).join('L') + 'Z'
 export function MiniMap({
-  sample,
-  shift,
+  track,
+  position,
 }: {
-  sample?: Sample
-  shift?: { x: number; y: number }
+  track: Track
+  position?: { x: number; z: number }
 }) {
-  const [u, v] = sample ? pixel(sample) : [0, 0]
-  const x = u - 15 * (shift?.x ?? 0),
-    y = v - 15 * (shift?.y ?? 0)
+  const route = useMemo(
+    () => 'M' + track.sections.map((p) => p.x + ' ' + p.y).join('L') + 'Z',
+    [track],
+  )
+  const [a, b] = track.sections,
+    angle = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI
+  const bounds = useMemo(() => {
+    const x = track.sections.map((p) => p.x),
+      y = track.sections.map((p) => p.y)
+    return [
+      Math.min(...x) - 12,
+      Math.min(...y) - 12,
+      Math.max(...x) - Math.min(...x) + 24,
+      Math.max(...y) - Math.min(...y) + 24,
+    ].join(' ')
+  }, [track])
   return (
-    <svg className="ml-mini" viewBox="0 0 4096 2250" aria-label="赛道位置">
+    <svg className="ml-mini" viewBox={bounds} aria-label="赛道位置">
       <path
         d={route}
         fill="none"
         stroke="#eee"
-        strokeWidth="108"
+        strokeWidth="7.2"
         strokeLinejoin="round"
       />
       <path
         d={route}
         fill="none"
         stroke="#4e5055"
-        strokeWidth="54"
+        strokeWidth="3.6"
         strokeLinejoin="round"
       />
-      <path d="M1435 1770v285" stroke="#ff7466" strokeWidth="72" />
-      {sample && (
+      <path
+        d="M0 -9V9"
+        transform={`translate(${a.x} ${a.y}) rotate(${angle})`}
+        stroke="#ff7466"
+        strokeWidth="4.8"
+      />
+      {position && (
         <circle
-          cx={x}
-          cy={y}
-          r="117"
+          cx={position.x}
+          cy={position.z}
+          r="7.8"
           fill="#0a84ff"
           stroke="white"
-          strokeWidth="47"
+          strokeWidth="3.1"
         />
       )}
     </svg>

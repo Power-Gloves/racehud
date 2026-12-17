@@ -1,3 +1,4 @@
+import type { Sample } from '../types'
 import { registerLaps } from './registration'
 import { Icon, MiniMap, GPlot } from './Instruments'
 import { kits, type Model } from './showroom'
@@ -8,10 +9,16 @@ import { getComparableLaps } from '../telemetry/lapCompare'
 import { deriveLaps, interpolateSampleAt } from '../telemetry/laps'
 import { parseDlap } from '../telemetry/dlap'
 import { createTrack, type Mode } from './scene'
-import { isMailang } from './model'
+import { identify, catalog } from '../tracks/catalog'
+import { prepareReplay } from './replay'
 import './studio.css'
 
-type Props = { laps: ComparableLap[]; url?: string; onClose: () => void }
+type Props = {
+  samples?: Sample[]
+  laps: ComparableLap[]
+  url?: string
+  onClose: () => void
+}
 const clock = (s: number) =>
   Math.floor(Math.round(s * 1000) / 60000) +
   ':' +
@@ -107,7 +114,7 @@ function Graph({
   )
 }
 
-export default function Studio({ laps, url, onClose }: Props) {
+export default function Studio({ samples, laps, url, onClose }: Props) {
   const host = useRef<HTMLDivElement>(null),
     video = useRef<HTMLVideoElement>(null)
   const engine = useRef<ReturnType<typeof createTrack>>()
@@ -170,22 +177,49 @@ export default function Studio({ laps, url, onClose }: Props) {
       })
     return () => ctl.abort()
   }, [local])
-  const items = useMemo(
-    () => demo ?? laps.filter((l) => isMailang(l.samples)),
-    [demo, laps],
-  )
+  const items = demo ?? laps
   const item =
     items.find((l) => l.lap.lapNum === selected) ??
     items.find((l) => l.lap.isBest) ??
     items[0]
-  const offsets = useMemo(() => registerLaps(items), [items])
-  const shift = item && look.align ? offsets.get(item.samples) : undefined
+  const layout = useMemo(
+    () =>
+      item
+        ? identify(item.samples)
+        : samples?.length
+          ? identify(samples)
+          : catalog[0],
+    [item, samples],
+  )
+  const legacy = layout?.track.id === 'mailang'
+  const shift = useMemo(
+    () =>
+      item && legacy && look.align
+        ? registerLaps(items).get(item.samples)
+        : undefined,
+    [item, items, legacy, look.align],
+  )
+  const replay = useMemo(
+    () =>
+      item && layout ? prepareReplay(item.samples, layout, shift) : undefined,
+    [item, layout, shift],
+  )
+  const path = useMemo(
+    () => replay?.path(look.smoothing),
+    [replay, look.smoothing],
+  )
   const duration = item?.lap.lapTime ?? 1
   const t = (item?.lap.startT ?? 0) + 1000 * elapsed
   const sample = item && interpolateSampleAt(item.samples, t)
   useEffect(() => {
     try {
-      engine.current = createTrack(host.current!, setModelStatus)
+      setGpuError(false)
+      if (layout)
+        engine.current = createTrack(
+          host.current!,
+          setModelStatus,
+          layout.track,
+        )
     } catch {
       setGpuError(true)
     }
@@ -198,22 +232,23 @@ export default function Studio({ laps, url, onClose }: Props) {
     window.addEventListener('keydown', escape)
     return () => {
       engine.current?.dispose()
+      engine.current = undefined
       window.removeEventListener('keydown', escape)
     }
-  }, [])
+  }, [layout])
   useEffect(() => {
     const kit = look.kit ?? 3
     void engine.current?.select(
       models.find((m) => m.key === look.model),
       Number.isInteger(kit) && kits[kit] ? kit : 3,
     )
-  }, [models, look.model, look.kit])
+  }, [models, look.model, look.kit, layout])
   useEffect(() => {
     engine.current?.view(mode)
-  }, [mode])
+  }, [mode, layout])
   useEffect(() => {
-    if (item) engine.current?.frame(item.samples, t, look, shift)
-  }, [item, t, mode, look, shift])
+    if (item && path) engine.current?.frame(item.samples, t, look, path)
+  }, [item, t, mode, look, path])
   function seek(f: number) {
     const v = video.current
     if (!v || !item) return
@@ -260,13 +295,13 @@ export default function Studio({ laps, url, onClose }: Props) {
     if (video.current) video.current.playbackRate = n
   }
   const lapIndex = items.indexOf(item)
-  const sideVisible = showVideo && !focus
-  const graphVisible = chart && !focus
+  const sideVisible = !layout || (showVideo && !focus)
+  const graphVisible = chart && (!layout || !focus)
   return (
     <section
       className="ml-studio"
       role="dialog"
-      aria-label="麦浪赛道设计"
+      aria-label="赛道设计"
       onDrop={(e) => {
         e.stopPropagation()
         e.preventDefault()
@@ -282,15 +317,20 @@ export default function Studio({ laps, url, onClose }: Props) {
           <button aria-label="返回工作台" title="返回工作台" onClick={onClose}>
             <Icon name="back" />
           </button>
-          <h1>麦浪卡丁车场</h1>
-          <small>赛道复盘</small>
+          <h1>{layout?.track.name ?? '未匹配赛道'}</h1>
+          <small>{layout ? '赛道复盘' : '仅视频与遥测'}</small>
         </div>
         <div className="ml-layout">
-          <button aria-pressed={mini} onClick={() => setMini(!mini)}>
+          <button
+            disabled={!layout}
+            aria-pressed={mini}
+            onClick={() => setMini(!mini)}
+          >
             <Icon name="map" />
             小地图
           </button>
           <button
+            disabled={!layout}
             aria-pressed={sideVisible}
             onClick={() => {
               setFocus(false)
@@ -314,6 +354,7 @@ export default function Studio({ laps, url, onClose }: Props) {
         </div>
         <div>
           <button
+            disabled={!layout}
             className="ml-config"
             aria-label="设置"
             aria-expanded={settingsOpen}
@@ -326,7 +367,10 @@ export default function Studio({ laps, url, onClose }: Props) {
         </div>
       </header>
       <main
-        className={sideVisible ? '' : 'ml-wide'}
+        data-empty={!item}
+        className={
+          !layout ? 'ml-wide ml-video-only' : sideVisible ? '' : 'ml-wide'
+        }
         data-chart={!!item && graphVisible}
       >
         <section className="ml-track">
@@ -344,13 +388,13 @@ export default function Studio({ laps, url, onClose }: Props) {
               {modes.map((m) => (
                 <button
                   key={m}
-                  disabled={!item && m === '跟车'}
+                  disabled={!layout || (!item && m === '跟车')}
                   aria-pressed={m === mode}
                   onClick={() => {
                     if (m === mode) {
                       engine.current?.view(m)
-                      if (item)
-                        engine.current?.frame(item.samples, t, look, shift)
+                      if (item && path)
+                        engine.current?.frame(item.samples, t, look, path)
                     } else setMode(m)
                   }}
                 >
@@ -367,9 +411,15 @@ export default function Studio({ laps, url, onClose }: Props) {
               <Icon name={focus ? 'restore' : 'expand'} />
             </button>
           </nav>
-          {mini && <MiniMap shift={shift} sample={sample ?? undefined} />}
+          {mini && layout && (
+            <MiniMap track={layout.track} position={path?.(t)?.at(t)} />
+          )}
+          {layout && item && !path?.(t) && (
+            <div className="ml-no-track">此处缺少连续定位数据</div>
+          )}
           {settingsOpen && (
             <Appearance
+              legacy={legacy}
               models={models}
               status={modelStatus}
               value={look}
@@ -382,7 +432,7 @@ export default function Studio({ laps, url, onClose }: Props) {
           <aside>
             <small>拖动旋转　右键平移　滚轮缩放</small>
             <button
-              disabled={!item}
+              disabled={!item || !layout}
               aria-pressed={look.enabled}
               onClick={() => setLook({ ...look, enabled: !look.enabled })}
             >
@@ -468,7 +518,7 @@ export default function Studio({ laps, url, onClose }: Props) {
             <p>
               {local
                 ? '正在读取麦浪日志…'
-                : '返回工作台，加载麦浪车载视频和 GPS，完成对齐后即可回放完整圈。'}
+                : '返回工作台，加载视频和 GPS，完成对齐后即可回放完整圈。'}
             </p>
           )}
           {error && <p role="alert">{error}</p>}

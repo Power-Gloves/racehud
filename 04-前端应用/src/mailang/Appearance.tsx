@@ -36,7 +36,7 @@ export interface Look {
   opacity: number
 }
 const defaults: Look = {
-  align: true,
+  align: false,
   driver: true,
   helmet: '#ffcb28',
   suit: '#173456',
@@ -77,6 +77,7 @@ export function useLook() {
         return {
           ...defaults,
           ...s,
+          align: s.positionVersion === 2 && s.align === true,
           smoothing: ['原始', '平滑', '柔顺'].includes(s.smoothing)
             ? s.smoothing
             : '柔顺',
@@ -96,13 +97,14 @@ export function useLook() {
   })
   useEffect(() => {
     try {
-      localStorage.setItem(key, JSON.stringify(look))
+      localStorage.setItem(key, JSON.stringify({ ...look, positionVersion: 2 }))
     } catch {}
   }, [look])
   return [look, setLook] as const
 }
 
 export function Appearance({
+  legacy,
   shift,
   value: v,
   change,
@@ -110,6 +112,7 @@ export function Appearance({
   models,
   status,
 }: {
+  legacy: boolean
   shift?: number
   models: Model[]
   status: string
@@ -303,14 +306,18 @@ export function Appearance({
         <b>行车线</b>
         <small>仅影响三维回放</small>
       </div>
-      {toggle('align', '多圈位置校正')}
-      <small>
-        {!v.align
-          ? '原始定位'
-          : shift == null
-            ? '保留原定位 · 至少需要 5 圈有效数据'
-            : '本圈估算平移 ' + shift.toFixed(2) + ' m · 仅供复盘'}
-      </small>
+      {legacy && (
+        <>
+          {toggle('align', '旧版多圈位置校正')}
+          <small>
+            {!v.align
+              ? '独立定位 · 不随其他圈变化'
+              : shift == null
+                ? '保留原定位 · 至少需要 5 圈有效数据'
+                : '本圈估算平移 ' + shift.toFixed(2) + ' m · 仅供复盘'}
+          </small>
+        </>
+      )}
       {options('smoothing', ['原始', '平滑', '柔顺'])}
       <div className="ml-title">
         <b>尾迹</b>

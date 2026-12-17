@@ -1,3 +1,8 @@
+import assert from 'node:assert/strict'
+import { localFrame } from '../src/tracks/coordinates'
+import { identify, defaultDevice } from '../src/tracks/catalog'
+import { locate } from '../src/tracks/position'
+import { prepareReplay } from '../src/mailang/replay'
 // 只读诊断。合成案例使用麦浪模型坐标，实际日志仅统计采样和相对平移。
 import { readFileSync } from 'node:fs'
 import { basename } from 'node:path'
@@ -5,7 +10,7 @@ import { parseDlap } from '../src/telemetry/dlap'
 import { deriveLaps } from '../src/telemetry/laps'
 import { getComparableLaps } from '../src/telemetry/lapCompare'
 import { registerLaps } from '../src/mailang/registration'
-import { road, isMailang } from '../src/mailang/model'
+import { road, isMailang } from '../src/tracks/mailang'
 import type { Sample } from '../src/types'
 
 function route(dx = 0, dy = 0, local = false) {
@@ -80,6 +85,38 @@ async function audit(file: string) {
     ),
     mailang: isMailang(s),
   })
+  const original = JSON.stringify(s)
+  const local = locate(s, localFrame(s[0]), defaultDevice)
+  let identified = 0,
+    hits = 0,
+    total = 0,
+    unknown = 0,
+    ambiguous = 0
+  const runs = new Map()
+  for (const { samples } of laps) {
+    const layout = identify(samples)
+    if (!layout) continue
+    identified++
+    const replay = prepareReplay(samples, layout)
+    runs.set(samples, replay.points)
+    for (const m of replay.matches) {
+      total++
+      if (!m) unknown++
+      else if (m.status === 'ambiguous') ambiguous++
+      else hits++
+    }
+  }
+  assert.equal(JSON.stringify(s), original)
+  console.log('independent', {
+    identified,
+    hits,
+    total,
+    unknown,
+    ambiguous,
+    skipped: local.skipped,
+    repaired: local.points.filter((p) => p.quality === 'repaired').length,
+    segments: local.points.at(-1)?.segment + 1,
+  })
   const valid = laps.filter((l) => isMailang(l.samples))
   if (valid.length < 10) return
   const full = registerLaps(valid)
@@ -92,6 +129,9 @@ async function audit(file: string) {
     const subset = registerLaps(part)
     const offsets: { x: number; y: number }[] = []
     for (const { samples, lap } of part) {
+      const layout = identify(samples)
+      assert.ok(layout)
+      assert.deepEqual(prepareReplay(samples, layout).points, runs.get(samples))
       const a = full.get(samples),
         b = subset.get(samples)
       const delta = {
@@ -111,7 +151,7 @@ async function audit(file: string) {
     pairs.length,
     [0.5, 0.95, 1].map((q) => quantile(pairs, q)),
   )
-  console.log('5-lap windows vs all', {
+  console.log('legacy 5-lap windows vs all', {
     laps: valid.length,
     comparisons: changes.length,
     median: quantile(changes, 0.5),

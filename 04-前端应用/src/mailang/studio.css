@@ -769,3 +769,51 @@
   border: 1px solid #ffffff40;
   border-radius: 6px;
 }
+
+.ml-no-track {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  gap: 8px;
+  color: #a2a2ab;
+  font-size: 13px;
+}
+
+.ml-video-only .ml-track {
+  display: none;
+}
+@media (min-width: 851px) {
+  .ml-video-only .ml-side:not([hidden]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(255px, 24%);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .ml-video-only .ml-side nav {
+    grid-column: 1/-1;
+  }
+  .ml-video-only .ml-side video {
+    height: 100%;
+    object-fit: contain;
+  }
+  .ml-video-only .ml-telemetry {
+    overflow: auto;
+  }
+  .ml-video-only .ml-measures {
+    flex-direction: column;
+    gap: 18px;
+  }
+  .ml-video-only .ml-gplot {
+    width: 88%;
+    max-height: clamp(110px, 24vh, 300px);
+  }
+  .ml-video-only .ml-values {
+    width: 100%;
+  }
+}
+
+.ml-video-only[data-empty='true'] .ml-side:not([hidden]) {
+  display: flex;
+}

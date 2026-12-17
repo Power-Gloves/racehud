@@ -7,17 +7,17 @@ import { createTrail } from './trail'
 import type { Look } from './Appearance'
 import * as T from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { pixel } from './model'
+import type { Track } from '../tracks/coordinates'
 import { buildCircuit, point } from './circuit'
-import { buildPath } from './path'
+import type { ReplayPath } from './replay'
 import type { Sample } from '../types'
 
 export type Mode = '全景' | '俯视' | '跟车'
-const position = (s: Sample, h = 0.16) => {
-  const [x, y] = pixel(s)
-  return point(x, y, h)
-}
-export function createTrack(host: HTMLDivElement, status: (s: string) => void) {
+export function createTrack(
+  host: HTMLDivElement,
+  status: (s: string) => void,
+  track: Track,
+) {
   const renderer = new T.WebGLRenderer({ antialias: true })
   host.appendChild(renderer.domElement)
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
@@ -68,7 +68,11 @@ export function createTrack(host: HTMLDivElement, status: (s: string) => void) {
       blur.render(scene, camera, focus)
     else renderer.render(scene, camera)
   }
-  const circuit = buildCircuit(scene, renderer.capabilities.getMaxAnisotropy())
+  const circuit = buildCircuit(
+    scene,
+    renderer.capabilities.getMaxAnisotropy(),
+    track,
+  )
   const lights = lighting(renderer, scene, circuit.height),
     blur = lens(renderer)
   const cube = new T.BoxGeometry()
@@ -99,23 +103,25 @@ export function createTrack(host: HTMLDivElement, status: (s: string) => void) {
     return m
   }
   box(0, -1.14, 0, 284, 2, 161, 0x222a33)
-  for (const z of [1789, 2010])
-    box(-42.5, 2.55, (z - 1152) / 15, 0.42, 5.1, 0.42, 0xeeeeee)
-  box(-42.5, 5.1, 49.8, 0.65, 1.15, 15, 0xd14a26)
-  box(-42.5, 5.73, 49.8, 0.73, 0.1, 15, 0xfff4df, scene, true)
-  for (const [u, v, w, d, h] of [
-    [3175, 1604, 375, 177, 4.6],
-    [3200, 1745, 550, 163, 3.5],
-    [3020, 1765, 124, 89, 3.9],
-  ]) {
-    const { x, z } = point(u, v)
-    box(x, h / 2, z, w / 15, h, d / 15, 0xa9b4bf)
-    box(x, h, z, w / 15 + 0.6, 0.3, d / 15 + 0.6, 0x364553)
-    for (let dx = -w / 30 + 1; dx < w / 30; dx += 2.2)
-      box(x + dx, 1.7, z + d / 30, 1.8, 2.7, 0.1, 0x181c21)
+  if (track.id === 'mailang') {
+    for (const z of [1789, 2010])
+      box(-42.5, 2.55, (z - 1152) / 15, 0.42, 5.1, 0.42, 0xeeeeee)
+    box(-42.5, 5.1, 49.8, 0.65, 1.15, 15, 0xd14a26)
+    box(-42.5, 5.73, 49.8, 0.73, 0.1, 15, 0xfff4df, scene, true)
+    for (const [u, v, w, d, h] of [
+      [3175, 1604, 375, 177, 4.6],
+      [3200, 1745, 550, 163, 3.5],
+      [3020, 1765, 124, 89, 3.9],
+    ]) {
+      const { x, z } = point(u, v)
+      box(x, h / 2, z, w / 15, h, d / 15, 0xa9b4bf)
+      box(x, h, z, w / 15 + 0.6, 0.3, d / 15 + 0.6, 0x364553)
+      for (let dx = -w / 30 + 1; dx < w / 30; dx += 2.2)
+        box(x + dx, 1.7, z + d / 30, 1.8, 2.7, 0.1, 0x181c21)
+    }
+    box(80, 0.015, 42, 42, 0.04, 18, 0x52606b)
+    box(77, 3.46, 46, 37, 0.22, 0.26, 0xff7133)
   }
-  box(80, 0.015, 42, 42, 0.04, 18, 0x52606b)
-  box(77, 3.46, 46, 37, 0.22, 0.26, 0xff7133)
   // 车轮外沿原宽 1.46 m，按航拍估算固定为 1.32 m。
   kart.position.y = -0.095
   kart.scale.setScalar(1.32 / 1.46)
@@ -239,42 +245,23 @@ export function createTrack(host: HTMLDivElement, status: (s: string) => void) {
   controls.addEventListener('end', () => {
     manual = false
   })
-  let cached:
-    | {
-        shift?: { x: number; y: number }
-        samples: Sample[]
-        mode: Look['smoothing']
-        at: ReturnType<typeof buildPath>
-      }
-    | undefined
   function frame(
     samples: Sample[],
     time: number,
     look: Look,
-    shift?: { x: number; y: number },
+    path: ReplayPath,
   ) {
-    if (!samples.length) return
+    const current = path(time)
+    if (!current) {
+      refreshVehicle = undefined
+      vehicle.visible = trail.visible = false
+      last = undefined
+      render()
+      return
+    }
     if (settings?.closeUp !== look.closeUp) last = undefined
     settings = look
-    if (
-      cached?.samples !== samples ||
-      cached.mode !== look.smoothing ||
-      cached.shift !== shift
-    ) {
-      cached = {
-        shift,
-        samples,
-        mode: look.smoothing,
-        at: buildPath(
-          samples.map((s) => ({
-            t: s.t,
-            p: position(s).sub(new T.Vector3(shift?.x ?? 0, 0, shift?.y ?? 0)),
-          })),
-          look.smoothing,
-        ),
-      }
-    }
-    const { at } = cached
+    const { at, start } = current
     const p = at(time),
       direction = at(time + 200)
         .sub(at(time - 200))
@@ -321,7 +308,7 @@ export function createTrack(host: HTMLDivElement, status: (s: string) => void) {
       if (lab.current) spin(basic, motion.distance, motion.steer)
       driver.update(look, motion.steer, motion.lat, motion.long, lab.key)
       lights.update(vehicle.position, vehicle.rotation.y, wheels)
-      updateTrail(at, time, samples[0].t, look, lab.rear)
+      updateTrail(at, time, start, look, lab.rear)
     }
     refreshVehicle()
     render()

@@ -274,7 +274,7 @@ test('设备秒差不跨圈延续，首个新采样恢复设备值', () => {
   assert.equal(session.at(10050).current?.bestCompare,-.1)
   assert.equal(session.at(10050).deltaSource,'Δ 设备数据')
 })
-import { pixel, isMailang } from '../src/mailang/model'
+import { pixel, isMailang } from '../src/tracks/mailang'
 test('麦浪计时点在发车格，向西行驶，排除异地轨迹', () => {
   const sample = { ...previewFrame.current!, lng:114.042612, lat:35.305925 }
   const [x,y] = pixel(sample)
@@ -348,7 +348,7 @@ test('三维回放按里程转轮，前轮随弯道转向，拖回原位置时�
   assert.deepEqual(dynamics(points,500,curve),m)
 })
 import { registerLaps } from '../src/mailang/registration'
-import { road as mailangRoad } from '../src/mailang/model'
+import { road as mailangRoad } from '../src/tracks/mailang'
 test('麦浪多圈校正只估计整圈平移，不修改日志或用单圈猜偏移', () => {
   const laps = [0,0,0,0,1].map(dx=>({samples:mailangRoad.map(([x,y],i)=>{
     const u=x-2080.98+15*dx,v=y-1894.28
