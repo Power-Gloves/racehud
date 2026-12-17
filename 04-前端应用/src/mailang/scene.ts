@@ -17,10 +17,11 @@ export function createTrack(
   host: HTMLDivElement,
   status: (s: string) => void,
   track: Track,
+  compare = false,
 ) {
-  const renderer = new T.WebGLRenderer({ antialias: true })
+  const renderer = new T.WebGLRenderer({ antialias: !compare })
   host.appendChild(renderer.domElement)
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+  renderer.setPixelRatio(Math.min(devicePixelRatio, compare ? 1.25 : 2))
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(36, 1, 0.2, 1500)
   scene.background = new T.Color(0x202023)
@@ -45,11 +46,31 @@ export function createTrack(
     const m = camera.position.distanceTo(vehicle.position)
     lights.distance(vehicle.visible ? m : Infinity)
     const far = m > 70
-    if (lab.current) lab.current.visible = !far
-    kart.visible = !lab.current || far
-    driverMount.visible = !far
+    const used: { x: number; y: number }[] = []
+    for (const car of actors) {
+      if (car.lab.current) car.lab.current.visible = !far
+      car.kart.visible = !car.lab.current || far
+      car.driverMount.visible = !far
+      const tag = car.label
+      if (!compare || !car.vehicle.visible || !settings?.marker) {
+        tag.hidden = true
+        continue
+      }
+      const q = car.vehicle.position.clone()
+      q.y += 1.05
+      q.project(camera)
+      tag.hidden = Math.abs(q.x) > 1 || Math.abs(q.y) > 1 || Math.abs(q.z) > 1
+      const x = ((q.x + 1) * host.clientWidth) / 2
+      let y = ((1 - q.y) * host.clientHeight) / 2 - 9
+      if (used.some((u) => Math.abs(x - u.x) < 87 && Math.abs(y - u.y) < 26))
+        y -= 29
+      used.push({ x, y })
+      tag.style.left = x + 'px'
+      tag.style.top = y + 'px'
+    }
     const ndc = vehicle.position.clone().project(camera)
     marker.hidden = !(
+      !compare &&
       vehicle.visible &&
       settings?.marker &&
       far &&
@@ -76,8 +97,8 @@ export function createTrack(
   const lights = lighting(renderer, scene, circuit.height),
     blur = lens(renderer)
   const cube = new T.BoxGeometry()
-  const mats = new Map<number, T.Material>()
-  const kart = new T.Group()
+  let mats = new Map<number, T.Material>()
+
   function box(
     x: number,
     y: number,
@@ -122,94 +143,229 @@ export function createTrack(
     box(80, 0.015, 42, 42, 0.04, 18, 0x52606b)
     box(77, 3.46, 46, 37, 0.22, 0.26, 0xff7133)
   }
-  // 车轮外沿原宽 1.46 m，按航拍估算固定为 1.32 m。
-  kart.position.y = -0.095
-  kart.scale.setScalar(1.32 / 1.46)
-  const vehicle = new T.Group()
-  const driver = createDriver(),
-    driverMount = new T.Group()
-  driverMount.position.y = -0.095
-  driverMount.add(driver.root)
-  vehicle.add(kart, driverMount)
-  scene.add(vehicle)
-  let refreshVehicle: (() => void) | undefined
-  const lab = showroom(
-    vehicle,
-    kart,
-    () => {
-      refreshVehicle?.()
-      render()
-    },
-    status,
-  )
-  const rental = new T.Group(),
-    race = new T.Group()
-  kart.add(rental, race)
-  box(0, 0.21, 0, 1.13, 0.26, 1.8, 0xfe642c, rental)
-  box(0, 0.36, -0.74, 1.22, 0.21, 0.3, 0xff873c, rental, true)
-  box(0, 0.19, 0, 0.62, 0.16, 1.65, 0x203038, race)
-  box(0, 0.29, -0.64, 0.34, 0.26, 0.66, 0x08ccbb, race).rotation.x = -0.27
-  box(0, 0.21, -0.94, 1.16, 0.23, 0.2, 0x08ccbb, race)
-  box(0, 0.33, -0.94, 0.69, 0.035, 0.19, 0xf4ffff, race)
-  box(0, 0.22, 0.61, 1.22, 0.08, 0.09, 0x828f99, race)
-  box(0.32, 0.46, 0.59, 0.37, 0.4, 0.36, 0x414c5c, race)
-  for (let i = 0; i < 5; i++)
-    box(0.32, 0.67, 0.46 + i * 0.065, 0.35, 0.04, 0.025, 0xb5bfc4, race)
-  box(-0.21, 0.41, 0.72, 0.61, 0.14, 0.15, 0x727b88, race)
-  box(0, 0.27, 0.89, 1.21, 0.11, 0.075, 0x151923, race)
-  for (const side of [-1, 1]) {
-    box(side * 0.69, 0.24, 0, 0.08, 0.19, 1.85, 0x151923, rental)
-    box(side * 0.69, 0.35, 0, 0.08, 0.04, 1.76, 0xff873c, rental)
-    box(side * 0.49, 0.28, 0, 0.33, 0.3, 0.71, 0x08ccbb, race)
-    box(side * 0.49, 0.44, 0.02, 0.33, 0.03, 0.18, 0xf4ffff, race).rotation.y =
-      0.3 * side
-    box(side * 0.4, 0.23, -0.56, 0.35, 0.06, 0.08, 0x828f99, race)
-  }
-  box(0, 0.32, 0.2, 0.45, 0.25, 0.38, 0x151923, kart)
-  const basic: Wheels = []
-  for (const x of [-0.6, 0.6])
-    for (const z of [-0.59, 0.59]) {
-      const wheel = new T.Mesh(
-        new T.CylinderGeometry(0.23, 0.23, 0.26, 12),
-        mats.get(0x151923),
+  function actor(color?: number) {
+    mats = new Map()
+    const kart = new T.Group()
+    // 车轮外沿原宽 1.46 m，按航拍估算固定为 1.32 m。
+    kart.position.y = -0.095
+    kart.scale.setScalar(1.32 / 1.46)
+    const vehicle = new T.Group()
+    const driver = createDriver(),
+      driverMount = new T.Group()
+    driverMount.position.y = -0.095
+    driverMount.add(driver.root)
+    vehicle.add(kart, driverMount)
+    scene.add(vehicle)
+    let refreshVehicle: (() => void) | undefined
+    const lab = showroom(
+      vehicle,
+      kart,
+      () => {
+        refreshVehicle?.()
+        render()
+      },
+      status,
+    )
+    const rental = new T.Group(),
+      race = new T.Group()
+    kart.add(rental, race)
+    box(0, 0.21, 0, 1.13, 0.26, 1.8, color ?? 0xfe642c, rental)
+    box(0, 0.36, -0.74, 1.22, 0.21, 0.3, color ?? 0xff873c, rental, true)
+    box(0, 0.19, 0, 0.62, 0.16, 1.65, 0x203038, race)
+    box(0, 0.29, -0.64, 0.34, 0.26, 0.66, color ?? 0x08ccbb, race).rotation.x =
+      -0.27
+    box(0, 0.21, -0.94, 1.16, 0.23, 0.2, color ?? 0x08ccbb, race)
+    box(0, 0.33, -0.94, 0.69, 0.035, 0.19, 0xf4ffff, race)
+    box(0, 0.22, 0.61, 1.22, 0.08, 0.09, 0x828f99, race)
+    box(0.32, 0.46, 0.59, 0.37, 0.4, 0.36, 0x414c5c, race)
+    for (let i = 0; i < 5; i++)
+      box(0.32, 0.67, 0.46 + i * 0.065, 0.35, 0.04, 0.025, 0xb5bfc4, race)
+    box(-0.21, 0.41, 0.72, 0.61, 0.14, 0.15, 0x727b88, race)
+    box(0, 0.27, 0.89, 1.21, 0.11, 0.075, 0x151923, race)
+    for (const side of [-1, 1]) {
+      box(side * 0.69, 0.24, 0, 0.08, 0.19, 1.85, 0x151923, rental)
+      box(side * 0.69, 0.35, 0, 0.08, 0.04, 1.76, color ?? 0xff873c, rental)
+      box(side * 0.49, 0.28, 0, 0.33, 0.3, 0.71, color ?? 0x08ccbb, race)
+      box(
+        side * 0.49,
+        0.44,
+        0.02,
+        0.33,
+        0.03,
+        0.18,
+        0xf4ffff,
+        race,
+      ).rotation.y = 0.3 * side
+      box(side * 0.4, 0.23, -0.56, 0.35, 0.06, 0.08, 0x828f99, race)
+    }
+    box(0, 0.32, 0.2, 0.45, 0.25, 0.38, 0x151923, kart)
+    const basic: Wheels = []
+    for (const x of [-0.6, 0.6])
+      for (const z of [-0.59, 0.59]) {
+        const wheel = new T.Mesh(
+          new T.CylinderGeometry(0.23, 0.23, 0.26, 12),
+          mats.get(0x151923),
+        )
+        wheel.rotation.z = Math.PI / 2
+        const pivot = new T.Group()
+        pivot.position.set(x, 0.23, z)
+        pivot.add(wheel)
+        const hub = new T.Mesh(
+          new T.CylinderGeometry(0.108, 0.108, 0.27, 18),
+          new T.MeshStandardMaterial({ color: 0x88939c, metalness: 0.75 }),
+        )
+        hub.rotation.z = Math.PI / 2
+        pivot.add(hub)
+        box(Math.sign(x) * 0.137, 0.06, 0, 0.007, 0.068, 0.025, 0x151923, pivot)
+        kart.add(pivot)
+        basic.push({
+          pivot,
+          front: z < 0,
+          r: 0.23 * kart.scale.x,
+          center: pivot.position.clone().multiplyScalar(kart.scale.x),
+        })
+      }
+    for (const side of [-1, 1]) {
+      box(side * 0.56, 0.33, 0.01, 0.24, 0.28, 0.75, color ?? 0xff873c, rental)
+      box(side * 0.58, 0.39, 0.01, 0.25, 0.07, 0.71, 0x151923, rental)
+    }
+    box(0, 0.26, 0.95, 1.4, 0.16, 0.12, 0x151923, rental)
+    box(0, 0.27, -0.96, 1.39, 0.16, 0.12, 0x151923, rental)
+    box(0, 0.41, 0.81, 0.68, 0.21, 0.11, 0xff3122, kart, true)
+    kart.traverse((o) => {
+      o.castShadow = true
+    })
+    const { line: trail, update: updateTrail } = createTrail(circuit.height)
+    scene.add(trail)
+
+    vehicle.visible = trail.visible = false
+    let forward = new T.Vector3()
+    let tint: number | undefined
+    const label = document.createElement('span')
+    label.className = 'duel-tag'
+    label.hidden = true
+    host.append(label)
+    const ground = new T.Mesh(
+      new T.CircleGeometry(1, 24),
+      new T.MeshBasicMaterial({
+        color: 0x03050a,
+        transparent: true,
+        opacity: 0.48,
+        depthWrite: false,
+      }),
+    )
+    ground.rotation.x = -Math.PI / 2
+    ground.scale.set(0.79, 1.1, 1)
+    ground.visible = false
+    scene.add(ground)
+    function pose(
+      samples: Sample[],
+      time: number,
+      look: Look,
+      path: ReplayPath,
+      primary: boolean,
+    ) {
+      const current = path(time)
+      if (!current) {
+        refreshVehicle = undefined
+        vehicle.visible = trail.visible = ground.visible = false
+        return
+      }
+      const { at, start } = current,
+        p = at(time),
+        direction = at(time + 200)
+          .sub(at(time - 200))
+          .normalize()
+      forward
+        .copy(at(time + 550))
+        .sub(at(time - 550))
+        .normalize()
+      ground.visible = !primary
+      ground.position.set(p.x, 0.095 + circuit.height(p.x, p.z), p.z)
+      ground.rotation.order = 'YXZ'
+      ground.rotation.y = Math.atan2(direction.x, direction.z)
+      vehicle.visible = !!samples.length
+      vehicle.position.copy(p)
+      const { lift, pitch, roll } = wheelPose(p, direction, circuit.height)
+      vehicle.position.y += lift
+      const motion = dynamics(samples, time, at)
+      vehicle.rotation.set(
+        pitch + motion.long * 0.008,
+        Math.atan2(-direction.x, -direction.z),
+        roll + motion.lat * 0.007,
+        'YXZ',
       )
-      wheel.rotation.z = Math.PI / 2
-      const pivot = new T.Group()
-      pivot.position.set(x, 0.23, z)
-      pivot.add(wheel)
-      const hub = new T.Mesh(
-        new T.CylinderGeometry(0.108, 0.108, 0.27, 18),
-        new T.MeshStandardMaterial({ color: 0x88939c, metalness: 0.75 }),
-      )
-      hub.rotation.z = Math.PI / 2
-      pivot.add(hub)
-      box(Math.sign(x) * 0.137, 0.06, 0, 0.007, 0.068, 0.025, 0x151923, pivot)
-      kart.add(pivot)
-      basic.push({
-        pivot,
-        front: z < 0,
-        r: 0.23 * kart.scale.x,
-        center: pivot.position.clone().multiplyScalar(kart.scale.x),
+      rental.visible = look.kart === '娱乐车'
+      race.visible = !rental.visible
+      if (primary) marker.textContent = '▾ ' + motion.speed.toFixed(0) + ' km/h'
+      refreshVehicle = () => {
+        const wheels = lab.wheels ?? basic
+        spin(wheels, motion.distance, motion.steer)
+        if (lab.current) spin(basic, motion.distance, motion.steer)
+        driver.update(look, motion.steer, motion.lat, motion.long, lab.key)
+        if (primary) lights.update(vehicle.position, vehicle.rotation.y, wheels)
+        updateTrail(at, time, start, look, lab.rear)
+      }
+      refreshVehicle()
+
+      return motion
+    }
+    const originals = new WeakMap<
+      T.Material,
+      { opacity: number; transparent: boolean; depthWrite: boolean }
+    >()
+    function opacity(alpha: number) {
+      if (tint === alpha) return
+      tint = alpha
+      vehicle.traverse((o) => {
+        if (!(o instanceof T.Mesh)) return
+        for (const mat of [o.material].flat()) {
+          if (!originals.has(mat))
+            originals.set(mat, {
+              opacity: mat.opacity,
+              transparent: mat.transparent,
+              depthWrite: mat.depthWrite,
+            })
+          const base = originals.get(mat)!
+          if (alpha === 1) Object.assign(mat, base)
+          else
+            Object.assign(mat, {
+              transparent: true,
+              opacity: base.opacity * alpha,
+              depthWrite: false,
+            })
+          mat.needsUpdate = true
+        }
       })
     }
-  for (const side of [-1, 1]) {
-    box(side * 0.56, 0.33, 0.01, 0.24, 0.28, 0.75, 0xff873c, rental)
-    box(side * 0.58, 0.39, 0.01, 0.25, 0.07, 0.71, 0x151923, rental)
+    return {
+      lab,
+      vehicle,
+      kart,
+      trail,
+      driverMount,
+      forward,
+      pose,
+      opacity,
+      label,
+      resetTint: () => {
+        tint = undefined
+      },
+    }
   }
-  box(0, 0.26, 0.95, 1.4, 0.16, 0.12, 0x151923, rental)
-  box(0, 0.27, -0.96, 1.39, 0.16, 0.12, 0x151923, rental)
-  box(0, 0.41, 0.81, 0.68, 0.21, 0.11, 0xff3122, kart, true)
-  kart.traverse((o) => {
-    o.castShadow = true
-  })
-  const { line: trail, update: updateTrail } = createTrail(circuit.height)
-  scene.add(trail)
+  const primary = actor(compare ? 0x2284ff : undefined)
+  const { vehicle, lab } = primary
+  const actors = [primary]
+  if (compare) actors.push(actor(0xff802a))
+  let cameraTarget = 0
+  let autoDistance = 0
   let previousYaw = 0
   let mode: Mode = '全景',
     last: T.Vector3 | undefined
   function view(next: Mode) {
     mode = next
     last = undefined
+    autoDistance = 0
     const top = mode === '俯视'
     const distance =
       Math.max((top ? 145 : 166) / camera.aspect, 82) / Math.tan(Math.PI / 10)
@@ -230,7 +386,8 @@ export function createTrack(
     camera.aspect = w / h
     camera.updateProjectionMatrix()
     renderer.setSize(w, h)
-    trail.material.uniforms.viewport.value.set(w, h)
+    for (const car of actors)
+      car.trail.material.uniforms.viewport.value.set(w, h)
     if (mode !== '跟车') view(mode)
     render()
   })
@@ -251,77 +408,129 @@ export function createTrack(
     look: Look,
     path: ReplayPath,
   ) {
-    const current = path(time)
-    if (!current) {
-      refreshVehicle = undefined
-      vehicle.visible = trail.visible = false
-      last = undefined
-      render()
-      return
-    }
+    primary.pose(samples, time, look, path, true)
     if (settings?.closeUp !== look.closeUp) last = undefined
     settings = look
-    const { at, start } = current
-    const p = at(time),
-      direction = at(time + 200)
-        .sub(at(time - 200))
-        .normalize()
-    if (mode === '跟车') {
-      const forward = at(time + 550)
-        .sub(at(time - 550))
-        .normalize()
-      const yaw = Math.atan2(forward.x, forward.z)
-      if (!last) {
-        camera.position
-          .copy(p)
-          .addScaledVector(forward, look.closeUp ? -4.4 : -14)
-        camera.position.y = look.closeUp ? 1.95 : 9
-        controls.target.copy(p)
-      } else {
-        const delta = p.clone().sub(last)
-        const relative = camera.position.clone().sub(controls.target)
-        relative.applyAxisAngle(new T.Vector3(0, 1, 0), yaw - previousYaw)
-        controls.target.add(delta)
-        camera.position.copy(controls.target).add(relative)
-      }
-      previousYaw = yaw
-      last = p
-      controls.update()
-    }
-    vehicle.visible = !!samples.length
-    vehicle.position.copy(p)
-    const { lift, pitch, roll } = wheelPose(p, direction, circuit.height)
-    vehicle.position.y += lift
-    const motion = dynamics(samples, time, at)
-    vehicle.rotation.set(
-      pitch + motion.long * 0.008,
-      Math.atan2(-direction.x, -direction.z),
-      roll + motion.lat * 0.007,
-      'YXZ',
-    )
-    rental.visible = look.kart === '娱乐车'
-    race.visible = !rental.visible
-    marker.textContent = '▾ ' + motion.speed.toFixed(0) + ' km/h'
-    refreshVehicle = () => {
-      const wheels = lab.wheels ?? basic
-      spin(wheels, motion.distance, motion.steer)
-      if (lab.current) spin(basic, motion.distance, motion.steer)
-      driver.update(look, motion.steer, motion.lat, motion.long, lab.key)
-      lights.update(vehicle.position, vehicle.rotation.y, wheels)
-      updateTrail(at, time, start, look, lab.rear)
-    }
-    refreshVehicle()
+    follow(look)
     render()
   }
-  vehicle.visible = trail.visible = false
+  function follow(look: Look) {
+    if (mode !== '跟车') return
+    const active = actors.filter((c) => c.vehicle.visible)
+    if (!active.length) {
+      last = undefined
+      return
+    }
+    const target = actors[cameraTarget]?.vehicle.visible
+      ? actors[cameraTarget]
+      : active[0]
+    const p = target.vehicle.position.clone(),
+      forward = target.forward.clone()
+    const smart = cameraTarget === -1 && active.length > 1
+    let ideal = 0
+    if (smart) {
+      const bounds = new T.Box3().setFromPoints(
+        active.map((c) => c.vehicle.position),
+      )
+      bounds.getCenter(p)
+      const radius = bounds.getSize(new T.Vector3()).length() / 2
+      ideal = Math.max(
+        12,
+        (radius + 1.65) / (0.24 * Math.min(camera.aspect, 1)),
+      )
+    }
+    const yaw = Math.atan2(forward.x, forward.z)
+    if (!last) {
+      camera.position
+        .copy(p)
+        .addScaledVector(forward, look.closeUp && !smart ? -4.4 : -14)
+      camera.position.y = look.closeUp && !smart ? 1.95 : 9
+      controls.target.copy(p)
+    } else {
+      const relative = camera.position.clone().sub(controls.target)
+      relative.applyAxisAngle(new T.Vector3(0, 1, 0), yaw - previousYaw)
+      controls.target.add(p.clone().sub(last))
+      camera.position.copy(controls.target).add(relative)
+    }
+    if (smart && !manual) {
+      const offset = camera.position.clone().sub(controls.target)
+      if (!autoDistance || ideal > autoDistance * 1.35) autoDistance = ideal
+      else autoDistance += (ideal - autoDistance) * 0.16
+      controls.target.copy(p)
+      camera.position
+        .copy(p)
+        .add(offset.setLength(Math.max(ideal * 0.85, autoDistance)))
+    }
+    previousYaw = yaw
+    last = p
+    controls.update()
+  }
+  let ghostOn = false
+  function multi(
+    frames: {
+      samples: Sample[]
+      time: number
+      path: ReplayPath
+      look: Look
+      name: string
+    }[],
+    target: number,
+    ghost: boolean,
+  ) {
+    if (cameraTarget !== target) {
+      last = undefined
+      autoDistance = 0
+      cameraTarget = target
+    }
+    ghostOn = ghost
+    settings = frames[0].look
+    actors.forEach((car, i) => {
+      const f = frames[i]
+      const m = car.pose(f.samples, f.time, f.look, f.path, i === 0)
+      car.label.textContent =
+        f.name + '  ' + (m?.speed ?? 0).toFixed(0) + ' km/h'
+      car.label.style.background = f.look.color
+      if (i)
+        car.opacity(
+          ghost && car.vehicle.position.distanceTo(vehicle.position) < 2.3
+            ? 0.46
+            : 1,
+        )
+    })
+    follow(settings)
+    render()
+  }
   view('全景')
   return {
     select: lab.select,
+    multi,
+    async selectCar(
+      i: number,
+      model: Parameters<typeof lab.select>[0],
+      kit: number,
+    ) {
+      const car = actors[i]
+      await car.lab.select(model, kit)
+      if (!dead) {
+        car.resetTint()
+        car.opacity(
+          i &&
+            ghostOn &&
+            car.vehicle.position.distanceTo(vehicle.position) < 2.3
+            ? 0.46
+            : 1,
+        )
+        render()
+      }
+    },
     view,
     frame,
     dispose() {
       dead = true
-      lab.dispose()
+      for (const car of actors) {
+        car.lab.dispose()
+        car.label.remove()
+      }
       resize.disconnect()
       controls.dispose()
       scene.traverse((o) => {
@@ -336,6 +545,7 @@ export function createTrack(
       lights.dispose()
       blur.dispose()
       renderer.dispose()
+      renderer.forceContextLoss()
       renderer.domElement.remove()
     },
   }

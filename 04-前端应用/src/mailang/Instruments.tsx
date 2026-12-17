@@ -41,8 +41,10 @@ export function Icon({ name }: { name: keyof typeof icons }) {
 export function MiniMap({
   track,
   position,
+  second,
 }: {
   track: Track
+  second?: { x: number; z: number }
   position?: { x: number; z: number }
 }) {
   const route = useMemo(
@@ -83,14 +85,24 @@ export function MiniMap({
         stroke="#ff7466"
         strokeWidth="4.8"
       />
+      {second && (
+        <circle
+          cx={second.x}
+          cy={second.z}
+          r="10"
+          fill="#ff902c"
+          stroke="white"
+          strokeWidth="2"
+        />
+      )}
       {position && (
         <circle
           cx={position.x}
           cy={position.z}
-          r="7.8"
+          r={second ? 5 : 7.8}
           fill="#0a84ff"
           stroke="white"
-          strokeWidth="3.1"
+          strokeWidth={second ? 1.5 : 3.1}
         />
       )}
     </svg>

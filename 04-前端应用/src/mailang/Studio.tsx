@@ -1,3 +1,4 @@
+import { Duel } from './Duel'
 import type { Sample } from '../types'
 import { registerLaps } from './registration'
 import { Icon, MiniMap, GPlot } from './Instruments'
@@ -120,6 +121,7 @@ export default function Studio({ samples, laps, url, onClose }: Props) {
   const engine = useRef<ReturnType<typeof createTrack>>()
   const [mode, setMode] = useState<Mode>('全景'),
     [settingsOpen, setSettingsOpen] = useState(false)
+  const [dual, setDual] = useState(false)
   const [showVideo, setShowVideo] = useState(true)
   const [chart, setChart] = useState(true)
   const [mini, setMini] = useState(true)
@@ -170,6 +172,8 @@ export default function Studio({ samples, laps, url, onClose }: Props) {
         )
         if (!items.length) throw Error()
         setDemo(items)
+        if (new URLSearchParams(location.search).get('duel') === '1')
+          setDual(true)
       })
       .catch(() => {
         if (!ctl.signal.aborted)
@@ -214,7 +218,7 @@ export default function Studio({ samples, laps, url, onClose }: Props) {
   useEffect(() => {
     try {
       setGpuError(false)
-      if (layout)
+      if (layout && !dual)
         engine.current = createTrack(
           host.current!,
           setModelStatus,
@@ -225,7 +229,8 @@ export default function Studio({ samples, laps, url, onClose }: Props) {
     }
     const escape = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (openRef.current) setSettingsOpen(false)
+        if (dual) setDual(false)
+        else if (openRef.current) setSettingsOpen(false)
         else onClose()
       }
     }
@@ -235,20 +240,20 @@ export default function Studio({ samples, laps, url, onClose }: Props) {
       engine.current = undefined
       window.removeEventListener('keydown', escape)
     }
-  }, [layout])
+  }, [layout, dual])
   useEffect(() => {
     const kit = look.kit ?? 3
     void engine.current?.select(
       models.find((m) => m.key === look.model),
       Number.isInteger(kit) && kits[kit] ? kit : 3,
     )
-  }, [models, look.model, look.kit, layout])
+  }, [models, look.model, look.kit, layout, dual])
   useEffect(() => {
     engine.current?.view(mode)
-  }, [mode, layout])
+  }, [mode, layout, dual])
   useEffect(() => {
     if (item && path) engine.current?.frame(item.samples, t, look, path)
-  }, [item, t, mode, look, path])
+  }, [item, t, mode, look, path, dual])
   function seek(f: number) {
     const v = video.current
     if (!v || !item) return
@@ -282,7 +287,7 @@ export default function Studio({ samples, laps, url, onClose }: Props) {
       v.removeEventListener('play', start)
       v.pause()
     }
-  }, [item])
+  }, [item, dual])
   function toggle() {
     const v = video.current
     if (!v) return
@@ -294,6 +299,19 @@ export default function Studio({ samples, laps, url, onClose }: Props) {
     setRate(n)
     if (video.current) video.current.playbackRate = n
   }
+  const src = demo ? '/__mailang/video' : url
+  if (dual && item && layout && src)
+    return (
+      <Duel
+        items={items}
+        first={item}
+        layout={layout}
+        src={src}
+        look={look}
+        models={models}
+        back={() => setDual(false)}
+      />
+    )
   const lapIndex = items.indexOf(item)
   const sideVisible = !layout || (showVideo && !focus)
   const graphVisible = chart && (!layout || !focus)
@@ -353,6 +371,16 @@ export default function Studio({ samples, laps, url, onClose }: Props) {
           </button>
         </div>
         <div>
+          <button
+            disabled={!layout || !src || items.length < 2}
+            onClick={() => {
+              video.current?.pause()
+              setSettingsOpen(false)
+              setDual(true)
+            }}
+          >
+            双车对比
+          </button>
           <button
             disabled={!layout}
             className="ml-config"

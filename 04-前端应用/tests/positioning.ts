@@ -140,3 +140,67 @@ test('无效断面及不足五圈有效样本拒绝校正', () => {
     0,
   )
 })
+
+import { progress, sameGate, compareAt } from '../src/tracks/comparison'
+
+function fixture(ms: number) {
+  const lap = {
+    lapNum: 1,
+    startT: 0,
+    endT: 10 * ms,
+    lapTime: ms / 100,
+    isBest: false,
+    isCurrent: false,
+  }
+  const point = run([sample(0), sample(1)])[0]
+  const pts = Array.from({ length: 11 }, (_, i) => ({ ...point, t: i * ms }))
+  const matches = pts.map((_, i) => ({
+    s: (36 + 4 * i) % 40,
+    d: 0,
+    edge: 0,
+    status: 'inside' as const,
+  }))
+  return { lap, pts, matches, axis: progress(lap, 40, pts, matches)! }
+}
+test('双车跨过赛道原点后按同一沿程比较，交换车序后秒差反号', () => {
+  const a = fixture(400).axis,
+    b = fixture(500).axis
+  assert.ok(sameGate(a, b))
+  assert.equal(compareAt(a, b, 0, false).delta, 0)
+  assert.equal(compareAt(a, b, 2, false).gap, 4)
+  assert.deepEqual(compareAt(a, b, 2, true), {
+    times: [2, 2.5],
+    s: 20,
+    delta: 0.5,
+    gap: 0,
+  })
+  assert.equal(compareAt(b, a, 2.5, true).delta, -0.5)
+  assert.deepEqual(compareAt(a, b, 5, false), {
+    times: [4, 5],
+    s: 40,
+    delta: 1,
+    gap: 0,
+  })
+})
+test('计时线不一致、断采、歧义和时间倒退均不得参与双车同步', () => {
+  const { lap, pts, matches, axis } = fixture(400)
+  assert.ok(!sameGate(axis, { ...axis, origin: 20 }))
+  assert.ok(
+    !progress(
+      lap,
+      40,
+      pts.map((p, i) => (i === 4 ? { ...p, segment: 1 } : p)),
+      matches,
+    ),
+  )
+  assert.ok(
+    !progress(
+      lap,
+      40,
+      pts,
+      matches.map((m, i) => (i === 5 ? { ...m, status: 'ambiguous' } : m)),
+    ),
+  )
+  pts[4].t = pts[3].t
+  assert.ok(!progress(lap, 40, pts, matches))
+})
