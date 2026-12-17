@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { ParsedVbo, Sample, VboMeta } from './types'
 import type { VideoFile } from './types'
 import PreviewStage from './components/PreviewStage'
@@ -7,6 +7,7 @@ import LibraryPanel from './components/LibraryPanel'
 import SettingsPanel, { useDefaultSettings } from './components/SettingsPanel'
 import HudCanvas from './components/HudCanvas'
 import ChangelogModal from './components/ChangelogModal'
+const Studio = lazy(() => import('./mailang/Studio'))
 import LapCompare from './components/LapCompare'
 import { createSession } from './telemetry/session'
 import { exportPlan } from './export/plan'
@@ -65,6 +66,7 @@ export default function App() {
 
   // 更新说明弹窗状态
   const [showChangelog, setShowChangelog] = useState(false)
+  const [studio, setStudio] = useState(location.hash === '#mailang-local')
   const [showLapCompare, setShowLapCompare] = useState(false)
 
   async function handleExport() {
@@ -444,6 +446,7 @@ export default function App() {
               title={comparableLaps.length < 2 ? '需要至少两圈有完整 GPS 和视频覆盖的圈' : '比较两圈视频与行车线'}
               className="compare-action"
             >双圈对比</button>
+            <button disabled={exporting || loading || syncing} onClick={() => { videoRef.current?.pause(); setStudio(true) }}>赛道设计</button>
             <span role="status" className={error ? 'notice error' : 'notice'} title={error ?? syncMsg ?? ''}>{error ?? syncMsg ?? (mode === 'video-only' ? 'GoPro · 内嵌 GPS' : '外置 GPS · 可手动或智能对齐')}</span>
           </header>
           <div className="work-body">
@@ -567,6 +570,9 @@ export default function App() {
       </div>
 
       {/* 分析页与拖放 */}
+      {studio && <Suspense fallback={<div className="fixed inset-0 z-50 bg-bg">载入赛道…</div>}>
+        <Studio laps={comparableLaps} url={video?.url} onClose={() => setStudio(false)} />
+      </Suspense>}
       {showLapCompare && video && comparableLaps.length >= 2 && <LapCompare videoUrl={video.url} laps={comparableLaps} unit={settings.unit} onClose={() => setShowLapCompare(false)} />}
       {dragHover && (
         <div className="absolute inset-0 bg-orange-500/10 border-4 border-dashed border-orange-400 pointer-events-none flex items-center justify-center z-50">

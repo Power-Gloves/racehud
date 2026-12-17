@@ -1,0 +1,556 @@
+import { registerLaps } from './registration'
+import { Icon, MiniMap, GPlot } from './Instruments'
+import { kits, type Model } from './showroom'
+import { Appearance, useLook } from './Appearance'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { ComparableLap } from '../telemetry/lapCompare'
+import { getComparableLaps } from '../telemetry/lapCompare'
+import { deriveLaps, interpolateSampleAt } from '../telemetry/laps'
+import { parseDlap } from '../telemetry/dlap'
+import { createTrack, type Mode } from './scene'
+import { isMailang } from './model'
+import './studio.css'
+
+type Props = { laps: ComparableLap[]; url?: string; onClose: () => void }
+const clock = (s: number) =>
+  Math.floor(Math.round(s * 1000) / 60000) +
+  ':' +
+  ((Math.round(s * 1000) % 60000) / 1000).toFixed(3).padStart(6, '0')
+const modes: Mode[] = ['全景', '俯视', '跟车']
+function Graph({
+  item,
+  progress,
+  seek,
+}: {
+  item: ComparableLap
+  progress: number
+  seek: (f: number) => void
+}) {
+  const lines = useMemo(() => {
+    const { samples, lap } = item
+    const scale = Math.max(65, ...samples.map((s) => s.speed))
+    return ['speed', 'gLat', 'gLong'].map((k, i) =>
+      samples
+        .map((s, j) => {
+          const x = (1000 * (s.t - lap.startT)) / (lap.endT - lap.startT)
+          // GPS-derived G is noisy. Smooth the plotted trace over five samples only.
+          const window = samples.slice(Math.max(0, j - 2), j + 3)
+          const g =
+            window.reduce(
+              (sum, p) => sum + (k === 'gLat' ? p.gLat : p.gLong),
+              0,
+            ) / window.length
+          const y = i
+            ? i * 36 + 25 - Math.min(1.5, Math.max(-1.5, g)) * 10
+            : 42 - (40 * s.speed) / scale
+          return (j ? 'L' : 'M') + x.toFixed(2) + ' ' + y.toFixed(2)
+        })
+        .join(''),
+    )
+  }, [item])
+  function scrub(e: React.PointerEvent<HTMLDivElement>) {
+    const rect = e.currentTarget.getBoundingClientRect()
+    seek(Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)))
+  }
+  return (
+    <div
+      className="ml-chart"
+      title="G 值由 GPS 推算，曲线采用五点移动平均，仪表显示原始插值"
+    >
+      <div>
+        <span>速度</span>
+        <span>横向 G</span>
+        <span>纵向 G</span>
+      </div>
+      <div
+        className="ml-plot"
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId)
+          scrub(e)
+        }}
+        onPointerMove={(e) => {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) scrub(e)
+        }}
+      >
+        <svg viewBox="0 0 1000 116" preserveAspectRatio="none">
+          <defs>
+            <linearGradient id="ml-fill" x2="0" y2="1">
+              <stop stopColor="#58a8ff" stopOpacity=".22" />
+              <stop offset="1" stopColor="#58a8ff" stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          <path d={lines[0] + ' L1000 43 H0 Z'} fill="url(#ml-fill)" />
+          <path
+            d="M0 61H1000 M0 97H1000"
+            stroke="#434347"
+            strokeDasharray="3 4"
+          />
+          {lines.map((d, i) => (
+            <path
+              key={i}
+              d={d}
+              stroke={['#58a8ff', '#f8d771', '#6fdbb0'][i]}
+              fill="none"
+              vectorEffect="non-scaling-stroke"
+              strokeWidth="1.5"
+            />
+          ))}
+        </svg>
+        <i style={{ left: progress * 100 + '%' }} />
+        <footer>
+          {Array.from({ length: 11 }, (_, i) => (
+            <span key={i}>{((item.lap.lapTime * i) / 10).toFixed(1)}s</span>
+          ))}
+        </footer>
+      </div>
+    </div>
+  )
+}
+
+export default function Studio({ laps, url, onClose }: Props) {
+  const host = useRef<HTMLDivElement>(null),
+    video = useRef<HTMLVideoElement>(null)
+  const engine = useRef<ReturnType<typeof createTrack>>()
+  const [mode, setMode] = useState<Mode>('全景'),
+    [settingsOpen, setSettingsOpen] = useState(false)
+  const [showVideo, setShowVideo] = useState(true)
+  const [chart, setChart] = useState(true)
+  const [mini, setMini] = useState(true)
+  const [focus, setFocus] = useState(false)
+  const [muted, setMuted] = useState(false)
+  const [look, setLook] = useLook()
+  const [models, setModels] = useState<Model[]>([])
+  const [modelStatus, setModelStatus] = useState('')
+  useEffect(() => {
+    if (location.host !== '127.0.0.1:5186') return
+    const ctl = new AbortController()
+    fetch('/__mailang/catalog', { signal: ctl.signal })
+      .then((r) => r.json())
+      .then((list) => {
+        if (Array.isArray(list) && !ctl.signal.aborted) setModels(list)
+      })
+      .catch(() => {})
+    return () => ctl.abort()
+  }, [])
+  const openRef = useRef(settingsOpen)
+  openRef.current = settingsOpen
+  const [error, setError] = useState(''),
+    [gpuError, setGpuError] = useState(false)
+  const [demo, setDemo] = useState<ComparableLap[]>()
+  const [selected, choose] = useState<number>(),
+    [elapsed, setTime] = useState(0)
+  const [playing, setPlaying] = useState(false),
+    [rate, setRate] = useState(1)
+  const local =
+    (import.meta as ImportMeta & { env: { DEV: boolean } }).env.DEV &&
+    location.hash === '#mailang-local' &&
+    !url
+  useEffect(() => {
+    if (!local) return
+    const ctl = new AbortController()
+    fetch('/__mailang/log', { signal: ctl.signal })
+      .then((r) => r.arrayBuffer())
+      .then(parseDlap)
+      .then((raw) => {
+        if (ctl.signal.aborted) return
+        const items = getComparableLaps(
+          raw.samples,
+          deriveLaps(raw.samples).laps,
+          2070.084,
+          raw.meta.startTime,
+          0,
+          257910,
+        )
+        if (!items.length) throw Error()
+        setDemo(items)
+      })
+      .catch(() => {
+        if (!ctl.signal.aborted)
+          setError('本地素材未连接，请返回主界面导入麦浪视频和日志。')
+      })
+    return () => ctl.abort()
+  }, [local])
+  const items = useMemo(
+    () => demo ?? laps.filter((l) => isMailang(l.samples)),
+    [demo, laps],
+  )
+  const item =
+    items.find((l) => l.lap.lapNum === selected) ??
+    items.find((l) => l.lap.isBest) ??
+    items[0]
+  const offsets = useMemo(() => registerLaps(items), [items])
+  const shift = item && look.align ? offsets.get(item.samples) : undefined
+  const duration = item?.lap.lapTime ?? 1
+  const t = (item?.lap.startT ?? 0) + 1000 * elapsed
+  const sample = item && interpolateSampleAt(item.samples, t)
+  useEffect(() => {
+    try {
+      engine.current = createTrack(host.current!, setModelStatus)
+    } catch {
+      setGpuError(true)
+    }
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (openRef.current) setSettingsOpen(false)
+        else onClose()
+      }
+    }
+    window.addEventListener('keydown', escape)
+    return () => {
+      engine.current?.dispose()
+      window.removeEventListener('keydown', escape)
+    }
+  }, [])
+  useEffect(() => {
+    const kit = look.kit ?? 3
+    void engine.current?.select(
+      models.find((m) => m.key === look.model),
+      Number.isInteger(kit) && kits[kit] ? kit : 3,
+    )
+  }, [models, look.model, look.kit])
+  useEffect(() => {
+    engine.current?.view(mode)
+  }, [mode])
+  useEffect(() => {
+    if (item) engine.current?.frame(item.samples, t, look, shift)
+  }, [item, t, mode, look, shift])
+  function seek(f: number) {
+    const v = video.current
+    if (!v || !item) return
+    v.currentTime = item.videoStartSec + duration * f
+    setTime(duration * f)
+  }
+  useEffect(() => {
+    const v = video.current
+    if (!v || !item) return
+    v.pause()
+    v.playbackRate = rate
+    seek(0)
+    let id = 0
+    function tick() {
+      if (!v) return
+      if (v.currentTime >= item.videoEndSec) {
+        v.pause()
+        if (v.currentTime > item.videoEndSec + 0.001)
+          v.currentTime = item.videoEndSec
+        setTime(duration)
+      } else setTime(Math.max(0, v.currentTime - item.videoStartSec))
+      if (!v.paused) id = requestAnimationFrame(tick)
+    }
+    const start = () => {
+      cancelAnimationFrame(id)
+      tick()
+    }
+    v.addEventListener('play', start)
+    return () => {
+      cancelAnimationFrame(id)
+      v.removeEventListener('play', start)
+      v.pause()
+    }
+  }, [item])
+  function toggle() {
+    const v = video.current
+    if (!v) return
+    if (!v.paused) return v.pause()
+    if (elapsed >= duration - 0.001) seek(0)
+    v.play().catch(() => setError('无法播放，请检查视频编码。'))
+  }
+  function changeRate(n: number) {
+    setRate(n)
+    if (video.current) video.current.playbackRate = n
+  }
+  const lapIndex = items.indexOf(item)
+  const sideVisible = showVideo && !focus
+  const graphVisible = chart && !focus
+  return (
+    <section
+      className="ml-studio"
+      role="dialog"
+      aria-label="麦浪赛道设计"
+      onDrop={(e) => {
+        e.stopPropagation()
+        e.preventDefault()
+      }}
+      onDragEnter={(e) => e.stopPropagation()}
+      onDragOver={(e) => {
+        e.stopPropagation()
+        e.preventDefault()
+      }}
+    >
+      <header className="ml-bar">
+        <div>
+          <button aria-label="返回工作台" title="返回工作台" onClick={onClose}>
+            <Icon name="back" />
+          </button>
+          <h1>麦浪卡丁车场</h1>
+          <small>赛道复盘</small>
+        </div>
+        <div className="ml-layout">
+          <button aria-pressed={mini} onClick={() => setMini(!mini)}>
+            <Icon name="map" />
+            小地图
+          </button>
+          <button
+            aria-pressed={sideVisible}
+            onClick={() => {
+              setFocus(false)
+              setShowVideo(!sideVisible)
+            }}
+          >
+            <Icon name="camera" />
+            视频
+          </button>
+          <button
+            aria-pressed={graphVisible}
+            disabled={!item}
+            onClick={() => {
+              setFocus(false)
+              setChart(!graphVisible)
+            }}
+          >
+            <Icon name="chart" />
+            图表
+          </button>
+        </div>
+        <div>
+          <button
+            className="ml-config"
+            aria-label="设置"
+            aria-expanded={settingsOpen}
+            aria-controls="ml-appearance"
+            onClick={() => setSettingsOpen(!settingsOpen)}
+          >
+            <Icon name="settings" />
+            设置
+          </button>
+        </div>
+      </header>
+      <main
+        className={sideVisible ? '' : 'ml-wide'}
+        data-chart={!!item && graphVisible}
+      >
+        <section className="ml-track">
+          <div
+            ref={host}
+            className="ml-host"
+            onPointerDown={() => setSettingsOpen(false)}
+          />
+          <nav>
+            <b>
+              <Icon name="cube" />
+              三维赛道
+            </b>
+            <div className="ml-segments">
+              {modes.map((m) => (
+                <button
+                  key={m}
+                  disabled={!item && m === '跟车'}
+                  aria-pressed={m === mode}
+                  onClick={() => {
+                    if (m === mode) {
+                      engine.current?.view(m)
+                      if (item)
+                        engine.current?.frame(item.samples, t, look, shift)
+                    } else setMode(m)
+                  }}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+            <button
+              className="ml-expand"
+              aria-label={focus ? '恢复布局' : '专注赛道'}
+              title={focus ? '恢复布局' : '专注赛道'}
+              onClick={() => setFocus(!focus)}
+            >
+              <Icon name={focus ? 'restore' : 'expand'} />
+            </button>
+          </nav>
+          {mini && <MiniMap shift={shift} sample={sample ?? undefined} />}
+          {settingsOpen && (
+            <Appearance
+              models={models}
+              status={modelStatus}
+              value={look}
+              shift={shift && Math.hypot(shift.x, shift.y)}
+              change={setLook}
+              close={() => setSettingsOpen(false)}
+            />
+          )}
+          {gpuError && <p>三维场景需要 WebGL 2，请开启浏览器硬件加速。</p>}
+          <aside>
+            <small>拖动旋转　右键平移　滚轮缩放</small>
+            <button
+              disabled={!item}
+              aria-pressed={look.enabled}
+              onClick={() => setLook({ ...look, enabled: !look.enabled })}
+            >
+              <Icon name="trail" />
+              尾迹 · {look.enabled ? look.seconds + ' s' : '关'}
+            </button>
+          </aside>
+        </section>
+        <section className="ml-side" hidden={!sideVisible}>
+          <nav>
+            <b>
+              <Icon name="camera" />
+              车载画面
+            </b>
+            {item && (
+              <>
+                <small>第 {item.lap.lapNum} 圈</small>
+                <button
+                  aria-label={muted ? '取消静音' : '静音'}
+                  onClick={() => setMuted(!muted)}
+                >
+                  <Icon name={muted ? 'mute' : 'sound'} />
+                </button>
+              </>
+            )}
+          </nav>
+          {item && sample ? (
+            <>
+              <video
+                src={demo ? '/__mailang/video' : url}
+                ref={video}
+                muted={muted}
+                playsInline
+                onPause={() => setPlaying(false)}
+                onPlay={() => setPlaying(true)}
+                onLoadedMetadata={() => seek(elapsed / duration)}
+                onError={() => setError('视频加载失败，请检查文件。')}
+              />
+              <div className="ml-telemetry">
+                <b>
+                  <Icon name="target" />
+                  实时数据
+                </b>
+                <div className="ml-measures">
+                  <GPlot sample={sample} samples={item.samples} />
+                  <div className="ml-values">
+                    <div>
+                      速度
+                      <strong>
+                        {sample.speed.toFixed(1)}
+                        <small>km/h</small>
+                      </strong>
+                    </div>
+                    <div>
+                      本圈里程
+                      <strong>
+                        {Math.max(
+                          0,
+                          sample.distance - item.samples[0].distance,
+                        ).toFixed(1)}
+                        <small>m</small>
+                      </strong>
+                    </div>
+                    <div>
+                      横向 G
+                      <strong>
+                        {sample.gLat.toFixed(2)}
+                        <small>g</small>
+                      </strong>
+                    </div>
+                    <div>
+                      纵向 G
+                      <strong>
+                        {sample.gLong.toFixed(2)}
+                        <small>g</small>
+                      </strong>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </>
+          ) : (
+            <p>
+              {local
+                ? '正在读取麦浪日志…'
+                : '返回工作台，加载麦浪车载视频和 GPS，完成对齐后即可回放完整圈。'}
+            </p>
+          )}
+          {error && <p role="alert">{error}</p>}
+        </section>
+        {item && (
+          <section className="ml-log">
+            <nav>
+              <div className="ml-transport">
+                <button
+                  aria-label="上一圈"
+                  disabled={lapIndex <= 0}
+                  onClick={() => choose(items[lapIndex - 1].lap.lapNum)}
+                >
+                  <Icon name="prev" />
+                </button>
+                <button
+                  className="ml-play"
+                  aria-label={playing ? '暂停' : '播放'}
+                  onClick={toggle}
+                >
+                  <Icon name={playing ? 'pause' : 'play'} />
+                </button>
+                <button
+                  aria-label="下一圈"
+                  disabled={lapIndex >= items.length - 1}
+                  onClick={() => choose(items[lapIndex + 1].lap.lapNum)}
+                >
+                  <Icon name="next" />
+                </button>
+              </div>
+              <div
+                className="ml-segments ml-rates"
+                role="group"
+                aria-label="播放速度"
+              >
+                {[0.25, 0.5, 1, 1.25, 1.5, 2].map((n) => (
+                  <button
+                    key={n}
+                    aria-pressed={rate === n}
+                    onClick={() => changeRate(n)}
+                  >
+                    {n}×
+                  </button>
+                ))}
+              </div>
+              <input
+                aria-label="本圈进度"
+                style={{
+                  background:
+                    'linear-gradient(to right,#0a84ff ' +
+                    (elapsed / duration) * 100 +
+                    '%,#49494d 0)',
+                }}
+                type="range"
+                min={0}
+                max={1}
+                step={0.0001}
+                value={elapsed / duration}
+                onChange={(e) => seek(+e.target.value)}
+              />
+              <div className="ml-clock">
+                <b>{clock(elapsed)}</b>
+                <small> / {clock(duration)}</small>
+              </div>
+              <select
+                aria-label="选择圈次"
+                value={item.lap.lapNum}
+                onChange={(e) => choose(+e.target.value)}
+              >
+                {items.map(({ lap: l }) => (
+                  <option key={l.lapNum} value={l.lapNum}>
+                    第 {l.lapNum} 圈　{clock(l.lapTime)} {l.isBest ? '★' : ''}
+                  </option>
+                ))}
+              </select>
+            </nav>
+            {graphVisible && (
+              <Graph item={item} progress={elapsed / duration} seek={seek} />
+            )}
+          </section>
+        )}
+      </main>
+    </section>
+  )
+}

@@ -274,4 +274,98 @@ test('设备秒差不跨圈延续，首个新采样恢复设备值', () => {
   assert.equal(session.at(10050).current?.bestCompare,-.1)
   assert.equal(session.at(10050).deltaSource,'Δ 设备数据')
 })
+import { pixel, isMailang } from '../src/mailang/model'
+test('麦浪计时点在发车格，向西行驶，排除异地轨迹', () => {
+  const sample = { ...previewFrame.current!, lng:114.042612, lat:35.305925 }
+  const [x,y] = pixel(sample)
+  assert.ok(x>2000 && x<2200 && y>1840 && y<1980)
+  assert.ok(pixel({...sample,lng:114.0425})[0]<x)
+  assert.ok(isMailang([sample]))
+  assert.ok(!isMailang([{...sample,lat:30}]))
+  assert.ok(!isMailang([]))
+})
+import { Vector3 } from 'three'
+import { wheelPose, buildKerbs } from '../src/mailang/kerb'
+import { Scene } from 'three'
+test('路肩仅在弯内抬升，压左肩时车身左高右低，重复定位一致',()=>{
+ const height=buildKerbs(new Scene(),20,Array(20).fill(.3),(i,d,h)=>new Vector3(d,h,i*.45))
+ const forward=new Vector3(0,0,-1)
+ const flat=wheelPose(new Vector3(0,0,4),forward,height)
+ assert.deepEqual(flat,{lift:0,pitch:0,roll:0})
+ assert.equal(height(-5.3,4),0)
+ const p=new Vector3(5.8,0,4)
+ const pose=wheelPose(p,forward,height)
+ assert.ok(pose.lift>.01&&pose.lift<.04&&pose.roll<0)
+ assert.deepEqual(wheelPose(p,forward,height),pose)
+})
+import { buildPath } from '../src/mailang/path'
+test('三维行车线消除直道锯齿，保留过线位置和原始日志', () => {
+  const pts = Array.from({length:61},(_,i)=>({t:i*100,p:new Vector3(i*1.6,0,i%2?.05:-.05)}))
+  const raw = buildPath(pts,'原始'), smooth = buildPath(pts,'柔顺')
+  assert.equal(raw(3000).z,-.05)
+  assert.ok(Math.abs(smooth(3000).z)<.005)
+  assert.deepEqual(smooth(0),pts[0].p)
+  assert.deepEqual(smooth(6000),pts[60].p)
+  const v = smooth(2790)
+  smooth(4500).normalize()
+  assert.deepEqual(smooth(2790),v)
+  assert.equal(pts[30].p.z,-.05)
+})
+test('三维平滑保留二次弯线，缺失日志区间保持线性', () => {
+  const pts = Array.from({length:31},(_,i)=>({t:i*100,p:new Vector3(i,0,.015*i*i)}))
+  const smooth = buildPath(pts,'柔顺')
+  assert.ok(smooth(1500).distanceTo(pts[15].p)<1e-6)
+  const gap = buildPath([...pts,{t:4100,p:new Vector3(41,0,40)}],'柔顺')
+  assert.equal(gap(3550).x,35.5)
+  assert.deepEqual(gap(2900),smooth(2900))
+})
+import { dynamics, wheelRig, spin } from '../src/mailang/motion'
+import { Group, Mesh, BoxGeometry } from 'three'
+test('三维回放按里程转轮，前轮随弯道转向，拖回原位置时恢复姿态', () => {
+  const points = [sample(0), {...sample(1000), distance:10}]
+  const curve = (t:number) => new Vector3(t*t/1e5,0,-t/100)
+  const m = dynamics(points,500,curve)
+  assert.equal(m.distance,5)
+  assert.ok(m.steer<0)
+  const kart = new Group()
+  assert.equal(wheelRig(kart).length,0)
+  for(const x of [-.5,.5]) for(const z of [-.5,.5]){
+    const tire=new Mesh(new BoxGeometry(.2,.3,.3))
+    tire.name='Tire'
+    tire.position.set(x,.158,z)
+    kart.add(tire)
+  }
+  const wheels=wheelRig(kart)
+  assert.equal(wheels.length,4)
+  spin(wheels,m.distance,m.steer)
+  for(const w of wheels){
+    assert.ok(Math.abs(w.center.y-w.r)<1e-6)
+    assert.equal(w.pivot.rotation.y,w.front?m.steer:0)
+    assert.equal(w.pivot.rotation.x,-5/w.r)
+  }
+  spin(wheels,0,0)
+  assert.ok(wheels.every(w=>w.pivot.quaternion.w===1))
+  assert.deepEqual(dynamics(points,500,curve),m)
+})
+import { registerLaps } from '../src/mailang/registration'
+import { road as mailangRoad } from '../src/mailang/model'
+test('麦浪多圈校正只估计整圈平移，不修改日志或用单圈猜偏移', () => {
+  const laps = [0,0,0,0,1].map(dx=>({samples:mailangRoad.map(([x,y],i)=>{
+    const u=x-2080.98+15*dx,v=y-1894.28
+    const det=15.07258*14.8641+.22339*.13298
+    return {...sample(i*200), lng:114.042612+(14.8641*u+.22339*v)/det/90950,
+      lat:35.305925-(15.07258*v-.13298*u)/det/110950}
+  })}))
+  const original = JSON.stringify(laps)
+  assert.equal(registerLaps(laps.slice(0,1)).size,0)
+  const delta = registerLaps(laps).get(laps[4].samples)!
+  assert.ok(Math.abs(delta.x-1)<.02 && Math.abs(delta.y)<.02)
+  assert.equal(JSON.stringify(laps),original)
+})
+test('麦浪远端回头弯出口连续转向',()=>{
+  for(let i=246;i<=255;i++){
+    const [a,b,c]=mailangRoad.slice(i-1,i+2)
+    assert.ok((b[0]-a[0])*(c[1]-b[1])>(b[1]-a[1])*(c[0]-b[0]))
+  }
+})
 if (failures) process.exitCode = 1
