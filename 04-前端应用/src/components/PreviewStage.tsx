@@ -23,10 +23,11 @@ interface Props {
   hudOverlay?: ReactNode
   /** 数据是否就绪（用于显示空状态文案） */
   hasData?: boolean
+  onReplay?: () => void
 }
 
 const PreviewStage = forwardRef<HTMLVideoElement, Props>(
-  ({ rotation, onRotate, sourceLabel, disabled, video, videoMeta, currentTime, onTimeUpdate, onLoaded, hudOverlay, hasData }, ref) => {
+  ({ rotation, onRotate, sourceLabel, disabled, video, videoMeta, currentTime, onTimeUpdate, onLoaded, hudOverlay, hasData, onReplay }, ref) => {
     const [mediaError, setMediaError] = useState(false)
     const [playing, setPlaying] = useState(false)
     useEffect(() => { setMediaError(false); setPlaying(false) }, [video])
@@ -215,13 +216,14 @@ const PreviewStage = forwardRef<HTMLVideoElement, Props>(
               <div className="absolute inset-0 flex flex-col items-center justify-center text-gray-66 gap-2">
                 <div className="empty-ribbon"><i/><i/><i/></div>
                 <div className="empty-title">载入赛道视频</div>
-                <div className="text-sm">拖入 MP4 或 MOV，也可同时拖入 DLAP / VBO</div>
+                <div className="text-sm">拖入 MP4 或 MOV，也可以只拖入 DLAP / VBO 复盘</div>
               </div>
             )}
             {!video && hasData && (
-              <div className="absolute top-2 right-2 z-10 text-[10px] text-white/70 bg-black/50 backdrop-blur-sm px-2 py-1 rounded uppercase tracking-wider border border-white/10">
-                数据预览模式
-              </div>
+              <button type="button" disabled={!onReplay || disabled} onClick={onReplay}
+                className="absolute top-3 right-3 z-10 rounded-lg bg-[#087aea] px-4 py-2 text-sm font-semibold text-white shadow-md hover:bg-[#1689ff] disabled:opacity-50">
+                GPS 复盘 →
+              </button>
             )}
           </div>
         </div>

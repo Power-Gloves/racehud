@@ -1,3 +1,4 @@
+import { extent } from '../tracks/library'
 import { buildKerbs } from './kerb'
 import * as T from 'three'
 import type { Track } from '../tracks/coordinates'
@@ -6,6 +7,8 @@ export const point = (x: number, z: number, h = 0) =>
   new T.Vector3((x - 2048) / 15, h, (z - 1152) / 15)
 
 export function buildCircuit(scene: T.Scene, anisotropy: number, track: Track) {
+  const { width, depth } = extent(track)
+  const builtIn = track.id === 'mailang'
   const road = track.sections
   let seed = 43
   function rand() {
@@ -39,10 +42,10 @@ export function buildCircuit(scene: T.Scene, anisotropy: number, track: Track) {
       c.fillRect(rand() * 512, rand() * 512, 1, rand() * 4)
     }
   })
-  grass.repeat.set(18, 10)
+  grass.repeat.set(builtIn ? 18 : width / 16, builtIn ? 10 : depth / 16)
   grass.rotation = 0.31
   const turf = new T.Mesh(
-    new T.PlaneGeometry(284, 161),
+    new T.PlaneGeometry(width, depth),
     new T.MeshBasicMaterial({ map: grass }),
   )
   turf.rotation.x = -Math.PI / 2
@@ -162,15 +165,25 @@ export function buildCircuit(scene: T.Scene, anisotropy: number, track: Track) {
 
   // 围网独立于行车路线，只沿场地外缘布置。
   const boundary = new T.Path()
-  boundary.moveTo(-120, -66)
-  boundary.lineTo(120, -66)
-  boundary.absarc(120, -53, 13, -Math.PI / 2, 0, false)
-  boundary.lineTo(133, 51)
-  boundary.absarc(120, 51, 13, 0, Math.PI / 2, false)
-  boundary.lineTo(-120, 64)
-  boundary.absarc(-120, 51, 13, Math.PI / 2, Math.PI, false)
-  boundary.lineTo(-133, -53)
-  boundary.absarc(-120, -53, 13, Math.PI, Math.PI * 1.5, false)
+  if (!builtIn) {
+    const x = width / 2 - 7,
+      y = depth / 2 - 7
+    boundary.moveTo(-x, -y)
+    boundary.lineTo(x, -y)
+    boundary.lineTo(x, y)
+    boundary.lineTo(-x, y)
+    boundary.lineTo(-x, -y)
+  } else {
+    boundary.moveTo(-120, -66)
+    boundary.lineTo(120, -66)
+    boundary.absarc(120, -53, 13, -Math.PI / 2, 0, false)
+    boundary.lineTo(133, 51)
+    boundary.absarc(120, 51, 13, 0, Math.PI / 2, false)
+    boundary.lineTo(-120, 64)
+    boundary.absarc(-120, 51, 13, Math.PI / 2, Math.PI, false)
+    boundary.lineTo(-133, -53)
+    boundary.absarc(-120, -53, 13, Math.PI, Math.PI * 1.5, false)
+  }
   const panelCount = Math.ceil(boundary.getLength() / 3.5)
   const edge = boundary.getSpacedPoints(panelCount)
   const poles = new T.InstancedMesh(
@@ -245,13 +258,33 @@ export function buildCircuit(scene: T.Scene, anisotropy: number, track: Track) {
     grid.position.set(-15.3, 0.086, 50.88)
     scene.add(grid)
   }
+  if (!builtIn) {
+    const a = road[0],
+      dir = dirs[0]
+    const stripe = new T.Mesh(
+      new T.PlaneGeometry(a.left + a.right, 0.36),
+      solid(0xffffff),
+    )
+    stripe.rotation.order = 'YXZ'
+    stripe.rotation.x = -Math.PI / 2
+    stripe.rotation.y = Math.atan2(dir.x, dir.z)
+    stripe.position
+      .copy(offset(0, 0, 0.085))
+      .add(
+        new T.Vector3(dir.z, 0, -dir.x).multiplyScalar((a.left - a.right) / 2),
+      )
+    scene.add(stripe)
+  }
   // 场外和宽阔的内场用低多边形树丛收边，避免侵入护网。
   const trees: { x: number; z: number; r: number }[] = []
   for (let i = 0; i < 2400; i++) {
-    const x = rand() * 276 - 138,
-      z = rand() * 152 - 76,
+    const x = builtIn ? rand() * 276 - 138 : (rand() - 0.5) * (width - 6),
+      z = builtIn ? rand() * 152 - 76 : (rand() - 0.5) * (depth - 6),
       r = 1.5 + rand() * 1.9
-    if (
+    if (!builtIn) {
+      const gap = Math.min(width / 2 - Math.abs(x), depth / 2 - Math.abs(z))
+      if (gap > 17 || Math.abs(gap - 7) < r) continue
+    } else if (
       Math.abs(Math.abs(x) - 133) < r ||
       Math.abs(z + 66) < r ||
       Math.abs(z - 64) < r ||
@@ -260,7 +293,8 @@ export function buildCircuit(scene: T.Scene, anisotropy: number, track: Track) {
       dots.some((p) => (p.x - x) ** 2 + (p.z - z) ** 2 < (8 + r) ** 2)
     )
       continue
-    if (Math.abs(x) < 128 && Math.abs(z) < 67 && rand() < 0.86) continue
+    if (builtIn && Math.abs(x) < 128 && Math.abs(z) < 67 && rand() < 0.86)
+      continue
     if (
       trees.some(
         (p) => (p.x - x) ** 2 + (p.z - z) ** 2 < (0.84 * (r + p.r)) ** 2,

@@ -73,7 +73,7 @@ export async function parseDlap(dlapBuffer: ArrayBuffer | Uint8Array): Promise<P
     ? Math.round(jsonMeta.createTime * (jsonMeta.createTime < 1e12 ? 1000 : 1))
     : Date.now()
 
-  const samples = parseCsv(csvText, baseEpochMs)
+  const { samples, hasUtc } = parseCsv(csvText, baseEpochMs)
   if (samples.length < 2) throw new Error('DLAP CSV 数据点不足')
   enrichSamples(samples)
   const dt = samples[1].t - samples[0].t
@@ -94,13 +94,15 @@ export async function parseDlap(dlapBuffer: ArrayBuffer | Uint8Array): Promise<P
       sampleRate,
       count: samples.length,
       createTime: baseEpochMs,
+      relativeTime: !jsonMeta?.createTime || !hasUtc,
     },
     samples,
     raw: { innerFiles: Object.keys(inner) },
   }
 }
 
-function parseCsv(text: string, baseEpochMs: number): Sample[] {
+function parseCsv(text: string, baseEpochMs: number) {
+  let hasUtc = false
   const lines = text.split(/\r?\n/)
   const base = new Date(baseEpochMs)
   const dayStartUtc = Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate(), 0, 0, 0)
@@ -118,6 +120,7 @@ function parseCsv(text: string, baseEpochMs: number): Sample[] {
     const timeUtcSec = parseFloat(parts[1])
     let t: number
     if (Number.isFinite(timeUtcSec) && timeUtcSec > 0) {
+      hasUtc = true
       t = dayStartUtc + Math.round(timeUtcSec * 1000)
       if (baseEpochMs - t > 12 * 3600 * 1000) t += 86400 * 1000
       else if (t - baseEpochMs > 12 * 3600 * 1000) t -= 86400 * 1000
@@ -150,7 +153,7 @@ function parseCsv(text: string, baseEpochMs: number): Sample[] {
       acceleration: 0, gLong: 0, gLat: 0, distance: 0,
     })
   }
-  return samples
+  return { samples, hasUtc }
 }
 
 interface DlapJsonMeta {

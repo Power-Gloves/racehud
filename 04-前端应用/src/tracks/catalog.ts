@@ -32,10 +32,15 @@ export const mailang: Track = {
 }
 export const catalog = [compileTrack(mailang)]
 export const defaultDevice: Device = { vehicleId: 'primary', deviceId: 'gps' }
-export function identify(samples: Sample[], library = catalog) {
+export function identify(
+  samples: Sample[],
+  library = catalog,
+  device = defaultDevice,
+  partial = false,
+) {
   const candidates = library.filter(({ track, length, match }) => {
     if (samples.length < 3) return false
-    const { points } = locate(samples, track.frame, defaultDevice)
+    const { points } = locate(samples, track.frame, device)
     if (points.length < samples.length * 0.85) return false
     const hits = match(points)
     const bins = new Set<number>()
@@ -45,7 +50,7 @@ export function identify(samples: Sample[], library = catalog) {
         bins.add(Math.floor((m.s / length) * 40))
         good++
       }
-    return good >= points.length * 0.8 && bins.size >= 32
+    return good >= points.length * 0.8 && bins.size >= (partial ? 3 : 32)
   })
   return candidates.length === 1 ? candidates[0] : undefined
 }

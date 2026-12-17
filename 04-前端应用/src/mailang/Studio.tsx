@@ -1,4 +1,7 @@
-import {gpsOnly} from '../tracks/sessions'
+import { Library } from './Library'
+import { stored } from '../tracks/library'
+import type { Layout } from '../tracks/sessions'
+import { gpsOnly } from '../tracks/sessions'
 import { Duel } from './Duel'
 import type { Sample } from '../types'
 import { registerLaps } from './registration'
@@ -17,7 +20,9 @@ import './studio.css'
 
 type Props = {
   samples?: Sample[]
-  videoDuration?:number
+  videoDuration?: number
+  relativeTime?: boolean
+  useTrackGate?: boolean
   laps: ComparableLap[]
   url?: string
   onClose: () => void
@@ -38,10 +43,16 @@ function Graph({
 }) {
   const lines = useMemo(() => {
     const { samples, lap } = item
-    const scale = Math.max(65, ...samples.map((s) => s.speed))
+    const scale = samples.reduce((v, s) => Math.max(v, s.speed), 65)
+    // 长日志只压缩图表绘制，回放与分圈保留原始采样。
+    const stride = Math.ceil(samples.length / 6000)
+    const visible = samples.flatMap((_, j) =>
+      j % stride === 0 || j === samples.length - 1 ? [j] : [],
+    )
     return ['speed', 'gLat', 'gLong'].map((k, i) =>
-      samples
-        .map((s, j) => {
+      visible
+        .map((j) => {
+          const s = samples[j]
           const x = (1000 * (s.t - lap.startT)) / (lap.endT - lap.startT)
           // GPS-derived G is noisy. Smooth the plotted trace over five samples only.
           const window = samples.slice(Math.max(0, j - 2), j + 3)
@@ -117,12 +128,31 @@ function Graph({
   )
 }
 
-export default function Studio({ samples, laps, url, onClose,videoDuration }: Props) {
+export default function Studio({
+  samples,
+  laps,
+  url,
+  onClose,
+  videoDuration,
+  relativeTime,
+  useTrackGate,
+}: Props) {
   const host = useRef<HTMLDivElement>(null),
     video = useRef<HTMLVideoElement>(null)
   const engine = useRef<ReturnType<typeof createTrack>>()
   const [mode, setMode] = useState<Mode>('全景'),
     [settingsOpen, setSettingsOpen] = useState(false)
+  const [list, setList] = useState(stored),
+    [library, open] = useState(false),
+    [preferred, prefer] = useState<Layout>()
+  const layouts = useMemo(
+    () => [...catalog, ...list.map((e) => e.layout)],
+    [list],
+  )
+  const allowed = useMemo(
+    () => (preferred ? [preferred] : layouts),
+    [preferred, layouts],
+  )
   const [dual, setDual] = useState(false)
   const [showVideo, setShowVideo] = useState(true)
   const [chart, setChart] = useState(true)
@@ -147,7 +177,8 @@ export default function Studio({ samples, laps, url, onClose,videoDuration }: Pr
   openRef.current = settingsOpen
   const [error, setError] = useState(''),
     [gpuError, setGpuError] = useState(false)
-  const [rawDemo,setRawDemo]=useState<Sample[]>()
+  const [demoRelative, setDemoRelative] = useState(false)
+  const [rawDemo, setRawDemo] = useState<Sample[]>()
   const [demo, setDemo] = useState<ComparableLap[]>()
   const [selected, choose] = useState<number>(),
     [elapsed, setTime] = useState(0)
@@ -156,6 +187,7 @@ export default function Studio({ samples, laps, url, onClose,videoDuration }: Pr
   const local =
     (import.meta as ImportMeta & { env: { DEV: boolean } }).env.DEV &&
     location.hash === '#mailang-local' &&
+    !samples?.length &&
     !url
   useEffect(() => {
     if (!local) return
@@ -174,6 +206,7 @@ export default function Studio({ samples, laps, url, onClose,videoDuration }: Pr
           257910,
         )
         if (!items.length) throw Error()
+        setDemoRelative(!!raw.meta.relativeTime)
         setRawDemo(raw.samples)
         setDemo(items)
         if (new URLSearchParams(location.search).get('duel') === '1')
@@ -186,7 +219,12 @@ export default function Studio({ samples, laps, url, onClose,videoDuration }: Pr
     return () => ctl.abort()
   }, [local])
   const src = demo ? '/__mailang/video' : url
-  const items = useMemo(()=>demo??(!url&&samples?gpsOnly(samples):laps),[demo,url,samples,laps])
+  const items = useMemo(
+    () =>
+      demo ??
+      (!url && samples ? gpsOnly(samples, allowed, useTrackGate) : laps),
+    [demo, url, samples, laps, allowed, useTrackGate],
+  )
   const item =
     items.find((l) => l.lap.lapNum === selected) ??
     items.find((l) => l.lap.isBest) ??
@@ -194,12 +232,28 @@ export default function Studio({ samples, laps, url, onClose,videoDuration }: Pr
   const layout = useMemo(
     () =>
       item
-        ? identify(item.samples)
+        ? identify(
+            item.samples,
+            allowed,
+            undefined,
+            !!preferred && !item.lap.lapNum,
+          )
         : samples?.length
-          ? identify(samples)
-          : catalog[0],
-    [item, samples],
+          ? identify(samples, allowed)
+          : allowed[0],
+    [item, samples, allowed, preferred],
   )
+  useEffect(() => {
+    if (!library) return
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        open(false)
+      }
+    }
+    window.addEventListener('keydown', esc, true)
+    return () => window.removeEventListener('keydown', esc, true)
+  }, [library])
   const legacy = layout?.track.id === 'mailang'
   const shift = useMemo(
     () =>
@@ -261,8 +315,8 @@ export default function Studio({ samples, laps, url, onClose,videoDuration }: Pr
   }, [item, t, mode, look, path, dual])
   function seek(f: number) {
     const v = video.current
-    if(!item)return
-    if(v)v.currentTime = item.videoStartSec + duration * f
+    if (!item) return
+    if (v) v.currentTime = item.videoStartSec + duration * f
     setTime(duration * f)
   }
   useEffect(() => {
@@ -293,20 +347,36 @@ export default function Studio({ samples, laps, url, onClose,videoDuration }: Pr
       v.pause()
     }
   }, [item, dual])
-  useEffect(()=>{if(!src){setPlaying(false);setTime(0)}},[src,item,dual])
-  useEffect(()=>{
-    if(src||!playing||dual||!item)return
-    if(elapsed>=duration){setPlaying(false);return}
-    let last=performance.now(),id=0
-    function tick(now:number){
-     const dt=Math.min(.25,Math.max(0,(now-last)/1000));last=now
-     setTime(t=>Math.min(duration,t+dt*rate));id=requestAnimationFrame(tick)
+  useEffect(() => {
+    if (!src) {
+      setPlaying(false)
+      setTime(0)
     }
-    id=requestAnimationFrame(tick);return ()=>cancelAnimationFrame(id)
-  },[src,playing,rate,dual,item,elapsed>=duration])
+  }, [src, item, dual])
+  useEffect(() => {
+    if (src || !playing || dual || !item) return
+    if (elapsed >= duration) {
+      setPlaying(false)
+      return
+    }
+    let last = performance.now(),
+      id = 0
+    function tick(now: number) {
+      const dt = Math.min(0.25, Math.max(0, (now - last) / 1000))
+      last = now
+      setTime((t) => Math.min(duration, t + dt * rate))
+      id = requestAnimationFrame(tick)
+    }
+    id = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(id)
+  }, [src, playing, rate, dual, item, elapsed >= duration])
   function toggle() {
     const v = video.current
-    if (!src) {if(elapsed>=duration)setTime(0);setPlaying(!playing);return}
+    if (!src) {
+      if (elapsed >= duration) setTime(0)
+      setPlaying(!playing)
+      return
+    }
     if (!v) return
     if (!v.paused) return v.pause()
     if (elapsed >= duration - 0.001) seek(0)
@@ -319,7 +389,10 @@ export default function Studio({ samples, laps, url, onClose,videoDuration }: Pr
   if (dual && item && layout)
     return (
       <Duel
-        raw={rawDemo??samples} videoDuration={demo?2070.084:videoDuration} items={items}
+        relativeTime={demo ? demoRelative : relativeTime}
+        raw={rawDemo ?? samples}
+        videoDuration={demo ? 2070.084 : videoDuration}
+        items={items}
         first={item}
         layout={layout}
         src={src}
@@ -352,7 +425,7 @@ export default function Studio({ samples, laps, url, onClose,videoDuration }: Pr
             <Icon name="back" />
           </button>
           <h1>{layout?.track.name ?? '未匹配赛道'}</h1>
-          <small>{layout ? '赛道复盘' : '仅视频与遥测'}</small>
+          <small>{layout ? '赛道复盘' : src ? '仅视频与遥测' : '仅遥测'}</small>
         </div>
         <div className="ml-layout">
           <button
@@ -372,7 +445,7 @@ export default function Studio({ samples, laps, url, onClose,videoDuration }: Pr
             }}
           >
             <Icon name="camera" />
-            {src?'视频':'数据'}
+            {src ? '视频' : '数据'}
           </button>
           <button
             aria-pressed={graphVisible}
@@ -388,7 +461,16 @@ export default function Studio({ samples, laps, url, onClose,videoDuration }: Pr
         </div>
         <div>
           <button
-            disabled={!layout || !item}
+            onClick={() => {
+              video.current?.pause()
+              setPlaying(false)
+              open(true)
+            }}
+          >
+            赛道库
+          </button>
+          <button
+            disabled={!layout || !item?.lap.lapNum}
             onClick={() => {
               video.current?.pause()
               setSettingsOpen(false)
@@ -410,6 +492,18 @@ export default function Studio({ samples, laps, url, onClose,videoDuration }: Pr
           </button>
         </div>
       </header>
+      {library && (
+        <Library
+          list={list}
+          active={layout}
+          layouts={layouts}
+          change={(l, sel) => {
+            setList(l)
+            prefer(sel)
+          }}
+          close={() => open(false)}
+        />
+      )}
       <main
         data-empty={!item}
         className={
@@ -489,7 +583,7 @@ export default function Studio({ samples, laps, url, onClose,videoDuration }: Pr
           <nav>
             <b>
               <Icon name="camera" />
-              {src?'车载画面':'GPS 复盘'}
+              {src ? '车载画面' : 'GPS 复盘'}
             </b>
             {item && src && (
               <>
@@ -505,16 +599,38 @@ export default function Studio({ samples, laps, url, onClose,videoDuration }: Pr
           </nav>
           {item && sample ? (
             <>
-              {src?<video
-                src={src}
-                ref={video}
-                muted={muted}
-                playsInline
-                onPause={() => setPlaying(false)}
-                onPlay={() => setPlaying(true)}
-                onLoadedMetadata={() => seek(elapsed / duration)}
-                onError={() => setError('视频加载失败，请检查文件。')}
-              />:<div className="rh-gps"><strong>第 {item.lap.lapNum} 圈</strong><h2>{clock(item.lap.lapTime)}</h2><small>仅 GPS · {items.length} 个完整圈</small></div>}
+              {src ? (
+                <video
+                  src={src}
+                  ref={video}
+                  muted={muted}
+                  playsInline
+                  onPause={() => setPlaying(false)}
+                  onPlay={() => setPlaying(true)}
+                  onLoadedMetadata={() => seek(elapsed / duration)}
+                  onError={() => setError('视频加载失败，请检查文件。')}
+                />
+              ) : (
+                <div className="rh-gps">
+                  <strong>
+                    {item.lap.lapNum
+                      ? '第 ' + item.lap.lapNum + ' 圈'
+                      : '整段日志'}
+                  </strong>
+                  <h2>{clock(item.lap.lapTime)}</h2>
+                  <small>
+                    {item.lap.lapNum
+                      ? (useTrackGate && layout
+                          ? '赛道计时线 · '
+                          : '仅 GPS · ') +
+                        items.length +
+                        ' 个完整圈'
+                      : layout
+                        ? '未检测到两次有效过线，仅按时间复盘'
+                        : '片段可在赛道库手动匹配，仍需有效定位'}
+                  </small>
+                </div>
+              )}
               <div className="ml-telemetry">
                 <b>
                   <Icon name="target" />
@@ -634,7 +750,8 @@ export default function Studio({ samples, laps, url, onClose,videoDuration }: Pr
               >
                 {items.map(({ lap: l }) => (
                   <option key={l.lapNum} value={l.lapNum}>
-                    第 {l.lapNum} 圈　{clock(l.lapTime)} {l.isBest ? '★' : ''}
+                    {l.lapNum ? '第 ' + l.lapNum + ' 圈' : '日志片段'}　
+                    {clock(l.lapTime)} {l.isBest ? '★' : ''}
                   </option>
                 ))}
               </select>

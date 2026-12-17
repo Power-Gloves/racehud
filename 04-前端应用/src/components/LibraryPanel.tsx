@@ -71,7 +71,7 @@ export default function LibraryPanel({ data, video, onTelemetryFile, loading, on
         <p className="text-xs leading-relaxed text-gray-66">
           {mode === 'video-only'
             ? '上传带 GPS 的视频（GoPro 等），自动提取 GPS / 速度并分圈。'
-            : '上传同一段比赛的视频（MP4/MOV）和外置数据文件（.vbo / .dlap），可手动或智能对齐。'}
+            : '导入 DLAP 或 VBO 即可复盘。再选同场视频（MP4 / MOV），可手动或智能对齐。'}
         </p>
 
         <div className="h-px bg-[#303232]" />

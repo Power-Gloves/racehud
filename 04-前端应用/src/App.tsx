@@ -487,6 +487,7 @@ export default function App() {
                   onLoaded={setVideoMeta}
                   onTimeUpdate={setVideoCurrentTime}
                   hasData={!!data}
+                  onReplay={loading || syncing ? undefined : () => setStudio(true)}
                   hudOverlay={hudFrame ? <HudCanvas theme={theme} frame={hudFrame} designWidth={HUD_W} designHeight={HUD_H} /> : null}
                 />
               </div>
@@ -571,7 +572,12 @@ export default function App() {
 
       {/* 分析页与拖放 */}
       {studio && <Suspense fallback={<div className="fixed inset-0 z-50 bg-bg">载入赛道…</div>}>
-        <Studio videoDuration={videoMeta?.duration} samples={data?.samples} laps={comparableLaps} url={video?.url} onClose={() => setStudio(false)} />
+        <Studio
+          useTrackGate={data?.meta.deltaSource === 'gps' && autoLapPos === null && !fileLine}
+          relativeTime={data?.meta.relativeTime} videoDuration={videoMeta?.duration}
+          samples={data?.samples} laps={comparableLaps} url={video?.url}
+          onClose={() => setStudio(false)}
+        />
       </Suspense>}
       {showLapCompare && video && comparableLaps.length >= 2 && <LapCompare videoUrl={video.url} laps={comparableLaps} unit={settings.unit} onClose={() => setShowLapCompare(false)} />}
       {dragHover && (

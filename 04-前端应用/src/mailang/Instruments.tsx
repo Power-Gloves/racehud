@@ -111,7 +111,7 @@ export function MiniMap({
 const Cloud = memo(({ samples }: { samples: Sample[] }) => {
   const dots = useMemo(
     () =>
-      samples.map((s, i) => (
+      samples.filter((_, i) => i % Math.ceil(samples.length / 5000) === 0).map((s, i) => (
         <circle key={i} cx={s.gLat * 36} cy={-s.gLong * 36} r="1.35" />
       )),
     [samples],

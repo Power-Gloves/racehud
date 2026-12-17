@@ -32,6 +32,7 @@ export interface Sample {
 
 export type FinishLine = { a: { lat: number; lng: number }; b: { lat: number; lng: number } }
 export interface VboMeta {
+  relativeTime?: boolean
   fileLine?: FinishLine
   deltaSource?: 'gps' | 'device'
 
