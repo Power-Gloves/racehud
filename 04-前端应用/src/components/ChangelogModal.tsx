@@ -1,25 +1,341 @@
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import './changelog.css'
 
 interface Props {
   isOpen: boolean
   onClose: () => void
 }
 
-export default function ChangelogModal({ isOpen, onClose }: Props) {
-  if (!isOpen) return null
+const images = import.meta.glob<string>('./history/*.jpg', {
+  eager: true,
+  query: '?url',
+  import: 'default',
+})
+const dimensions: Record<string, [number, number]> = {
+  '3.0.0': [1080, 810],
+  '2.5.0': [1404, 389],
+  '2.4.0': [1382, 318],
+  '2.3.0': [900, 880],
+  '2.2.0': [900, 666],
+  '2.1.0': [360, 93],
+  '2.0.0': [960, 540],
+}
+const releases = [
+  {
+    version: '3.1.0',
+    date: '2026-12-18',
+    title: '三维赛道与多车复盘',
+    icon: '◩',
+    items: [
+      '视频和 GPS 共用入口，支持单独或一起导入。',
+      '素材栏保持展开，显示缩略图、走线和最快圈。',
+      '时间轴新增视频帧、过线标记和悬停读数。',
+      '最快圈显示紫色 BEST，慢圈显示红色秒差。',
+      '赛道库内置麦浪，支持导入、备份和复用本地赛道。',
+      '仅用 GPS 即可回放，支持全景、俯视和跟车镜头。',
+      '新增娱乐车、竞技车、车手配色和尾迹样式。',
+      '双车支持独立视频与日志，可按时间或赛道位置同步。',
+      '分段分析可按损失排序、循环回看和下载报告。',
+      '比赛回放新增多车排名、跟车和疑似超车提示。',
+      '三维对比可导出横屏、竖屏影片和关键帧运镜。',
+      '工作台 MP4 默认嵌入 GPS，重新导入即可复盘。',
+      '匹配原日志后可恢复成片的时间偏移。',
+      '导出显示处理速度和预计剩余时间。',
+      '改善部分 Windows 设备的长片解码卡顿。',
+      '分享前可关闭 GPS，避免附带精确位置和时间。',
+    ],
+    shots: [
+      {
+        src: images['./history/duel.jpg'],
+        label: '双车走线与秒差',
+      },
+      {
+        src: images['./history/analysis.jpg'],
+        label: '分段时间损失',
+      },
+      {
+        src: images['./history/settings.jpg'],
+        label: '车辆与尾迹',
+      },
+    ],
+  },
+  {
+    version: '3.0.0',
+    date: '2026-12-13',
+    title: '赛道工作台',
+    icon: '◩',
+    caption: '九套 HUD 主题画廊',
+    items: [
+      '素材栏可收起，主题画廊支持大图选取。',
+      '新增冰川蓝、夜航仪表、白线、计时墙和俱乐部。',
+      '自动分圈以最快完整圈为参考，外置设备保留原始秒差。',
+      '支持 VBO 文件起跑线，修复跨午夜计时。',
+      '圈卡可直接选择导出，单圈先检查覆盖再加缓冲。',
+      '旋转画面同步到成片，仪表保持正向。',
+      '修复换片偏移残留、回拖圈榜消失和时间轴缩放定位。',
+      '优化高分辨率画面合成和磁盘流式导出。',
+    ],
+  },
+  {
+    version: '2.5.0',
+    date: '2026-10-03',
+    title: '双圈速度与秒差分析',
+    icon: '📈',
+    caption: '同位置速度与秒差曲线',
+    items: [
+      '左侧显示走线，右侧对照 A、B 两圈速度与秒差。',
+      '新增同位置分析，保留同时间回放。',
+      '秒差按 B 减 A 计算，红色正值为 B 慢，绿色负值为 B 快。',
+      '悬停查看读数，点击、拖动或用键盘同步定位两段视频。',
+      '支持放大区段、恢复全圈和手机纵向布局。',
+      '轨迹匹配偏差较大时提示改用距离比例估算。',
+    ],
+  },
+  {
+    version: '2.4.0',
+    date: '2026-10-02',
+    title: '双圈对比与冲线灯优化',
+    icon: '🏁',
+    caption: '两圈行车线叠加',
+    items: [
+      '从同一段视频选择两个完整圈，按冲线时刻同步播放。',
+      '两路画面共用进度条，右侧默认静音。',
+      '同一比例叠加走线，对照速度、圈时、里程和路程差。',
+      '排除缺少冲线记录或视频覆盖不足的圈。',
+      '缩小五盏红灯，降低不透明度并移到画面中上方。',
+      '优化播放时的分圈计算，修复连续导入时偶发的数据丢失。',
+    ],
+  },
+  {
+    version: '2.3.0',
+    date: '2026-09-29',
+    title: '长片导出与简约主题',
+    icon: '🎬',
+    caption: '蓝白航线、薄荷留白与珊瑚刻线',
+    items: [
+      '编码结果分块写盘，减少长片及分段导出的内存占用。',
+      '循环复用解码画布，降低显存分配压力。',
+      '支持的浏览器先选保存位置，导出成功后提交文件。',
+      '取消或失败时放弃未完成的写入。',
+      '新增蓝白航线、薄荷留白和珊瑚刻线三套主题。',
+    ],
+  },
+  { version: '2.2.0', date: '2026-09-11', caption: '六套新布局与保留主题' },
+  { version: '2.1.0', date: '2026-06-08', caption: '单圈前后缓冲设置' },
+  { version: '2.0.0', date: '2026-06-04', caption: 'DSK 仪表与赛道图' },
+]
 
-  return createPortal(
-    <div className="fixed inset-0 z-[10000] flex items-center justify-center p-4">
-      {/* 遮罩 */}
-      <div 
-        className="absolute inset-0 bg-black/80 backdrop-blur-sm animate-fadeIn"
-        onClick={onClose}
-      />
-      
-      {/* 弹窗 */}
-      <div className="relative bg-gradient-to-br from-[#1a1a1a] to-[#0a0a0a] rounded-2xl shadow-2xl max-w-4xl w-full max-h-[85vh] overflow-hidden border border-white/10 animate-slideUp">
+function Changes({ items }: { items: string[] }) {
+  return (
+    <ul className="release-items">
+      {items.map((item) => (
+        <li key={item}>{item}</li>
+      ))}
+    </ul>
+  )
+}
+
+export default function ChangelogModal({ isOpen, onClose }: Props) {
+  return isOpen
+    ? createPortal(<History onClose={onClose} />, document.body)
+    : null
+}
+
+function History({ onClose }: Pick<Props, 'onClose'>) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const [active, setActive] = useState(0)
+  useEffect(() => {
+    const el = dialog.current!
+    el.showModal()
+    return () => el.close()
+  }, [])
+  function jump(i: number) {
+    const panel = list.current!
+    panel.scrollTop = (panel.children[i] as HTMLElement).offsetTop
+    setActive(i)
+  }
+  const legacy: Record<string, React.ReactNode> = {
+    '2.2.0': (
+      <>
+        <Section icon="🎨" title="v2.2.0 六种布局，六种风格" badge="历史">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <HighlightCard
+              icon="01"
+              title="极点转播 / 精密计时"
+              desc="朱红转播记分牌与冷银中央仪表，突出实时速度和圈时。"
+            />
+            <HighlightCard
+              icon="02"
+              title="拉力路书 / 耐力工程"
+              desc="琥珀纵向导航与底部工程数据带；数据带附带最近 8 秒速度曲线。"
+            />
+            <HighlightCard
+              icon="03"
+              title="轻量尾流 / 经典勒芒"
+              desc="酸柠绿开放排版与奶油暗红复古表盘，适合不同视频氛围。"
+            />
+            <HighlightCard
+              icon="04"
+              title="保留极简与两个 DSK"
+              desc="原版视觉保留；选择器增加布局缩略图，新主题字体随应用打包。"
+            />
+          </div>
+          <Changes
+            items={[
+              'DJI 配外置 GPS，支持调整起跑线、自动分圈、按圈导出。',
+              '单圈缓冲可显示五盏红灯，冲线时同时熄灭。',
+              '新增每圈行车线长度与圈内已行驶距离。',
+              '修复低速漏分圈、尾段误入最快圈和切换文件时的数据覆盖。',
+            ]}
+          />
+        </Section>
+      </>
+    ),
+    '2.1.0': (
+      <>
+        {/* 以下为旧版历史记录 */}
+        <Section icon="🎬" title="v2.1.0 导出修复与优化" badge="历史">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <HighlightCard
+              icon="✅"
+              title="修复音视频同步"
+              desc="解决系统播放器/剪映无法正常播放的问题，时间轴长度现在准确"
+            />
+            <HighlightCard
+              icon="⏱️"
+              title="自定义缓冲时间"
+              desc="单圈导出支持自定义前置/后置缓冲秒数，默认前后各5秒"
+            />
+            <HighlightCard
+              icon="🎨"
+              title="DSK专属（无圈速版）"
+              desc="新增纯净版主题，去掉弯道速度标签，适合视频分享"
+            />
+            <HighlightCard
+              icon="🔧"
+              title="布局精细调整"
+              desc="左下角组件位置、速度数字、R值标签等多处细节优化"
+            />
+          </div>
+        </Section>
+      </>
+    ),
+    '2.0.0': (
+      <>
+        {/* DSK专属主题 */}
+        <Section icon="🎨" title="v2.0.0 DSK专属主题">
+          <Feature>
+            <FeatureTitle>左下角速度表</FeatureTitle>
+            <ul className="text-sm text-slate-300 space-y-1 ml-4">
+              <li>• 8点钟到2点钟弧形设计，渐变配色（绿→黄→红）</li>
+              <li>• 速度数字固定位置右对齐，避免跳动</li>
+            </ul>
+          </Feature>
+
+          <Feature>
+            <FeatureTitle>G力球系统</FeatureTitle>
+            <ul className="text-sm text-slate-300 space-y-1 ml-4">
+              <li>• 三层同心圆显示G力范围</li>
+              <li>• 四色极值痕迹：粉色左转/蓝色右转/绿色加速/红色刹车</li>
+              <li>• 底部R-值实时显示</li>
+            </ul>
+          </Feature>
+
+          <Feature>
+            <FeatureTitle>右上角圈速列表</FeatureTitle>
+            <ul className="text-sm text-slate-300 space-y-1 ml-4">
+              <li>• 实时秒差胶囊：横向水平仪设计</li>
+              <li>• 显示最近5圈，紫色最快圈/绿色当前圈</li>
+              <li>• 平滑滚动动画</li>
+            </ul>
+          </Feature>
+
+          <Feature>
+            <FeatureTitle>智能弯道标签</FeatureTitle>
+            <ul className="text-sm text-slate-300 space-y-1 ml-4">
+              <li>• 自动检测刹车弯</li>
+              <li>• 记录入弯前最高速度和弯中最低速度</li>
+              <li>• 出弯后闪烁提示，3秒后渐隐</li>
+            </ul>
+          </Feature>
+        </Section>
+
+        {/* Timeline可视化导出 */}
+        <Section
+          icon="🎬"
+          title="Timeline可视化导出"
+          badge="HOT"
+          badgeColor="bg-red-500"
+        >
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <HighlightCard
+              icon="🎯"
+              title="Product Tour引导"
+              desc="首次使用时自动显示操作指引"
+            />
+            <HighlightCard
+              icon="🟠"
+              title="聚光灯高亮"
+              desc="时间轴圈数区域高亮提示"
+            />
+            <HighlightCard
+              icon="📊"
+              title="视频轨道范围框"
+              desc="直观显示导出片段"
+            />
+            <HighlightCard
+              icon="⏱️"
+              title="智能缓冲"
+              desc="自动添加前3秒+后2秒"
+            />
+          </div>
+        </Section>
+
+        {/* 所见即所得 */}
+        <Section icon="✨" title="所见即所得导出">
+          <div className="p-4 bg-gradient-to-r from-emerald-500/10 to-cyan-500/10 border border-emerald-500/30 rounded-lg">
+            <div className="flex items-center gap-3 mb-2">
+              <span className="text-3xl">🎯</span>
+              <div className="font-semibold text-emerald-300 text-lg">
+                预览与导出统一布局
+              </div>
+            </div>
+            <p className="text-sm text-slate-300">
+              修复 720p、1080p、2K 和 4K 导出时的仪表缩放和间距。
+              所有HUD组件的布局、字体大小、间距都将完美保持，就像预览时看到的那样！
+            </p>
+          </div>
+        </Section>
+
+        {/* 其他改进 */}
+        <Section icon="🛠️" title="其他改进">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <FixItem>✅ 修复导出不同分辨率时HUD布局变形</FixItem>
+            <FixItem>✅ 修复秒差胶囊显示为直线而非圆角</FixItem>
+            <FixItem>✅ 修复最快圈秒差显示为0的问题</FixItem>
+            <FixItem>✅ 修复G力球方向错误</FixItem>
+            <FixItem>✅ 修复弯道检测不稳定</FixItem>
+            <FixItem>✅ 优化UI布局和交互</FixItem>
+          </div>
+        </Section>
+      </>
+    ),
+  }
+  return (
+    <dialog
+      ref={dialog}
+      aria-label="版本更新记录"
+      className="release-modal"
+      onCancel={onClose}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
+    >
+      <div className="release-frame">
         {/* 头部 */}
-        <div className="sticky top-0 z-10 bg-gradient-to-r from-[#223858] to-[#1d2534] px-6 py-4 flex items-center justify-between">
+        <div className="shrink-0 bg-gradient-to-r from-[#223858] to-[#1d2534] px-6 py-4 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 bg-white/20 rounded-full flex items-center justify-center">
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
@@ -27,11 +343,16 @@ export default function ChangelogModal({ isOpen, onClose }: Props) {
               </svg>
             </div>
             <div>
-              <h2 className="text-2xl font-bold text-white">RaceHUD v3.1.0</h2>
-              <p className="text-sm text-orange-100">素材管理 · 时间轴 · 赛道复盘</p>
+              <h2 className="text-lg sm:text-2xl font-bold text-white">
+                RaceHUD v3.1.0
+              </h2>
+              <p className="text-sm text-orange-100">
+                素材管理 · 时间轴 · 赛道复盘
+              </p>
             </div>
           </div>
           <button
+            aria-label="关闭更新说明"
             onClick={onClose}
             className="w-9 h-9 bg-white/20 hover:bg-white/30 rounded-full flex items-center justify-center transition text-white font-bold text-xl"
           >
@@ -39,231 +360,119 @@ export default function ChangelogModal({ isOpen, onClose }: Props) {
           </button>
         </div>
 
-        {/* 内容 */}
-        <div className="overflow-y-auto max-h-[calc(85vh-80px)] px-6 py-6 space-y-6">
-          <Section icon="◩" title="v3.1.0 赛道工作台" badge="NEW" badgeColor="bg-blue-500">
-            <p>导出 MP4 默认保留 GPS。重新导入即可复盘，分享前可关闭嵌入。</p>
-            <p>视频与 GPS 统一导入。素材卡展示实拍缩略图、GPS 走线和最快圈。</p>
-            <p>时间轴新增视频缩略图、过线标记和悬停读数。编码时可查看处理速度与预计剩余时间。</p>
-            <p>麦浪三维复盘支持纯 GPS、双车对比、分段分析、比赛回放和三维视频导出。</p>
-            <a className="inline-block mt-3 text-blue-300 hover:underline" href="https://github.com/Power-Gloves/racehud/releases/tag/v3.1.0" target="_blank" rel="noopener noreferrer">查看图文教程与示例日志 ↗</a>
-          </Section>
-          <Section icon="◩" title="v3.0.0 赛道工作台">
-            <p className="text-slate-300 leading-7">点击顶部素材管理可展开或收起侧栏。画面主题支持大图选取，单圈可用时间轴的导出按钮或右栏选择。旋转会同步应用到导出的视频，仪表保持正向。</p>
-            <p className="mt-3 text-slate-300 leading-7">修正高分辨率合成、换视频后残留偏移、回拖圈榜消失和缩放后时间轴定位。自动分圈的秒差以最快完整圈为参考，外置设备秒差保留原始读数。VBO 可选文件起跑线。</p>
-          </Section>
-          <Section icon="📈" title="v2.5.0 双圈速度与秒差分析" badge="历史">
-            <p className="text-slate-300 leading-7">双圈对比统一深灰面板风格，下方左侧为紧凑行车线，右侧展示两圈速度与 delta 曲线。悬停查看对应位置的速度和用时；点击或拖动图表，同时定位两个视频。支持区段放大与全圈恢复。</p>
-            <p className="mt-3 text-slate-300 leading-7">新增“同位置分析”，保留“同时间回放”。A 为参考圈，delta = B 到达对应位置的用时 − A 用时：红色正值表示 B 慢，绿色负值表示 B 快。GPS 位置匹配偏差较大时提示距离比例估算；分析只用于查看。</p>
-          </Section>
-          <Section icon="🏁" title="v2.4.0 双圈对比与冲线灯优化" badge="历史">
-            <p className="text-slate-300 leading-7">加载视频和 GPS 后，点击顶部“双圈对比”，可以同时播放两圈画面，并在同一张地图上比较行车线、圈时、行驶距离与速度。只有具备完整冲线及视频覆盖的圈可供选择。</p>
-            <p className="mt-3 text-slate-300 leading-7">五盏冲线红灯缩小并移到画面中上方，降低遮挡；点灯节奏不变。优化播放时的分圈与距离计算，并修复快速连续加载外置 GPS 和视频时偶发的数据丢失。</p>
-          </Section>
-          <Section icon="🎬" title="v2.3.0 长片导出内存修复" badge="历史">
-            <p className="text-slate-300 leading-7">导出改为分块写入磁盘，复用解码画布，减少长片和分段导出的内存占用。Chrome / Edge 会先选择保存位置，成功后提交文件；取消时放弃未完成写入。</p>
-            <p className="mt-3 text-slate-300 leading-7">新增蓝白航线、薄荷留白、珊瑚刻线三套简约主题，现在共十二套主题。</p>
-          </Section>
-          <Section icon="🎨" title="v2.2.0 六种布局，六种风格" badge="历史">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <HighlightCard icon="01" title="极点转播 / 精密计时" desc="朱红转播记分牌与冷银中央仪表，突出实时速度和圈时。" />
-              <HighlightCard icon="02" title="拉力路书 / 耐力工程" desc="琥珀纵向导航与底部工程数据带；数据带附带最近 8 秒速度曲线。" />
-              <HighlightCard icon="03" title="轻量尾流 / 经典勒芒" desc="酸柠绿开放排版与奶油暗红复古表盘，适合不同视频氛围。" />
-              <HighlightCard icon="04" title="保留极简与两个 DSK" desc="原版视觉保留；选择器增加布局缩略图，新主题字体随应用打包。" />
-            </div>
-          </Section>
-          <Section icon="🏁" title="两种 GPS 模式与单圈功能" badge="UPDATE">
-            <p className="text-slate-300 leading-7">DJI + 外置 GPS 补齐起跑线调整、分圈和按圈导出流程。单圈起点前可显示五盏红灯，冲线同时熄灭；时间轴增加每圈行车线长度与圈内已行驶距离，距离仅在系统显示。</p>
-            <p className="mt-3 text-sm text-slate-400">修复时间偏移、尾圈参与最佳圈、低速漏分圈及文件切换时的异步覆盖。当前 DJI 实拍验证覆盖 Action 4；其他机型、长视频 4K 和 DSK 历史状态问题仍需进一步验证。</p>
-          </Section>
-          {/* 以下为旧版历史记录 */}
-          <Section
-            icon="🎬"
-            title="v2.1.0 导出修复与优化"
-            badge="历史"
-          >
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <HighlightCard
-                icon="✅"
-                title="修复音视频同步"
-                desc="解决系统播放器/剪映无法正常播放的问题，时间轴长度现在准确"
-              />
-              <HighlightCard
-                icon="⏱️"
-                title="自定义缓冲时间"
-                desc="单圈导出支持自定义前置/后置缓冲秒数，默认前后各5秒"
-              />
-              <HighlightCard
-                icon="🎨"
-                title="DSK专属（无圈速版）"
-                desc="新增纯净版主题，去掉弯道速度标签，适合视频分享"
-              />
-              <HighlightCard
-                icon="🔧"
-                title="布局精细调整"
-                desc="左下角组件位置、速度数字、R值标签等多处细节优化"
-              />
-            </div>
-          </Section>
-
-          <div className="border-t border-[#303030]" />
-
-          {/* DSK专属主题 */}
-          <Section
-            icon="🎨"
-            title="v2.0.0 DSK专属主题"
-          >
-            <Feature>
-              <FeatureTitle>左下角速度表</FeatureTitle>
-              <ul className="text-sm text-slate-300 space-y-1 ml-4">
-                <li>• 8点钟到2点钟弧形设计，渐变配色（绿→黄→红）</li>
-                <li>• 速度数字固定位置右对齐，避免跳动</li>
-              </ul>
-            </Feature>
-
-            <Feature>
-              <FeatureTitle>G力球系统</FeatureTitle>
-              <ul className="text-sm text-slate-300 space-y-1 ml-4">
-                <li>• 三层同心圆显示G力范围</li>
-                <li>• 四色极值痕迹：粉色左转/蓝色右转/绿色加速/红色刹车</li>
-                <li>• 底部R-值实时显示</li>
-              </ul>
-            </Feature>
-
-            <Feature>
-              <FeatureTitle>右上角圈速列表</FeatureTitle>
-              <ul className="text-sm text-slate-300 space-y-1 ml-4">
-                <li>• 实时秒差胶囊：横向水平仪设计</li>
-                <li>• 显示最近5圈，紫色最快圈/绿色当前圈</li>
-                <li>• 平滑滚动动画</li>
-              </ul>
-            </Feature>
-
-            <Feature>
-              <FeatureTitle>智能弯道标签</FeatureTitle>
-              <ul className="text-sm text-slate-300 space-y-1 ml-4">
-                <li>• 自动检测刹车弯</li>
-                <li>• 记录入弯前最高速度和弯中最低速度</li>
-                <li>• 出弯后闪烁提示，3秒后渐隐</li>
-              </ul>
-            </Feature>
-          </Section>
-
-          {/* Timeline可视化导出 */}
-          <Section
-            icon="🎬"
-            title="Timeline可视化导出"
-            badge="HOT"
-            badgeColor="bg-red-500"
-          >
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <HighlightCard
-                icon="🎯"
-                title="Product Tour引导"
-                desc="首次使用时自动显示操作指引"
-              />
-              <HighlightCard
-                icon="🟠"
-                title="聚光灯高亮"
-                desc="时间轴圈数区域高亮提示"
-              />
-              <HighlightCard
-                icon="📊"
-                title="视频轨道范围框"
-                desc="直观显示导出片段"
-              />
-              <HighlightCard
-                icon="⏱️"
-                title="智能缓冲"
-                desc="自动添加前3秒+后2秒"
-              />
-            </div>
-
-            <div className="mt-4 p-4 bg-cyan-500/10 border border-cyan-500/30 rounded-lg">
-              <div className="flex items-start gap-3">
-                <span className="text-2xl">💡</span>
-                <div>
-                  <div className="font-semibold text-cyan-300 mb-1">如何导出单圈视频</div>
-                  <ol className="text-sm text-slate-300 space-y-1">
-                    <li>1. 在右侧设置选择"导出范围" → "单圈"</li>
-                    <li>2. 在时间轴底部圈数标签上<span className="text-orange-300 font-bold">右键点击</span>要导出的圈</li>
-                    <li>3. 圈数标签变为橙色，确认选择正确</li>
-                    <li>4. 点击"导出带HUD的视频"</li>
-                  </ol>
+        <nav className="release-nav" aria-label="版本时间线">
+          {releases.map(({ version }, i) => (
+            <button
+              key={version}
+              aria-current={active === i ? 'location' : undefined}
+              onClick={() => jump(i)}
+            >
+              v{version}
+            </button>
+          ))}
+        </nav>
+        <div
+          className="release-list"
+          ref={list}
+          onScroll={(e) => {
+            const el = e.currentTarget
+            const index =
+              Array.from(el.children).filter(
+                (s) => (s as HTMLElement).offsetTop <= el.scrollTop + 32,
+              ).length - 1
+            setActive(
+              el.scrollTop + el.clientHeight >= el.scrollHeight - 1
+                ? releases.length - 1
+                : Math.max(0, index),
+            )
+          }}
+        >
+          {releases.map(
+            ({ version, date, title, icon, items, caption, shots }, i) => (
+              <article key={version}>
+                <time dateTime={date}>{date.replace(/-/g, '.')}</time>
+                {items ? (
+                  <Section
+                    icon={icon!}
+                    title={'v' + version + ' ' + title}
+                    badge={!i ? 'NEW' : i > 1 ? '历史' : undefined}
+                    badgeColor={i ? undefined : 'bg-blue-500'}
+                  >
+                    <Changes items={items} />
+                  </Section>
+                ) : (
+                  legacy[version]
+                )}
+                <div
+                  className="release-shots"
+                  data-wide={version === '2.4.0' || version === '2.5.0'}
+                >
+                  {(
+                    shots ?? [
+                      {
+                        src: images[
+                          './history/' +
+                            version.split('.').slice(0, 2).join('') +
+                            '.jpg'
+                        ],
+                        label: caption,
+                      },
+                    ]
+                  ).map(({ src, label }) => (
+                    <a
+                      key={src}
+                      href={src}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="在新标签页查看大图"
+                    >
+                      <img
+                        src={src}
+                        width={dimensions[version]?.[0] ?? 1440}
+                        height={dimensions[version]?.[1] ?? 900}
+                        loading="lazy"
+                        alt={label}
+                      />
+                      <span>{label}</span>
+                    </a>
+                  ))}
                 </div>
-              </div>
-            </div>
-          </Section>
-
-          {/* 所见即所得 */}
-          <Section
-            icon="✨"
-            title="所见即所得导出"
-          >
-            <div className="p-4 bg-gradient-to-r from-emerald-500/10 to-cyan-500/10 border border-emerald-500/30 rounded-lg">
-              <div className="flex items-center gap-3 mb-2">
-                <span className="text-3xl">🎯</span>
-                <div className="font-semibold text-emerald-300 text-lg">导出效果与预览100%一致</div>
-              </div>
-              <p className="text-sm text-slate-300">
-                修复了不同分辨率导致的布局变形问题。无论选择720p、1080p、2K还是4K，
-                所有HUD组件的布局、字体大小、间距都将完美保持，就像预览时看到的那样！
-              </p>
-            </div>
-          </Section>
-
-          {/* 其他改进 */}
-          <Section
-            icon="🛠️"
-            title="其他改进"
-          >
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <FixItem>✅ 修复导出不同分辨率时HUD布局变形</FixItem>
-              <FixItem>✅ 修复秒差胶囊显示为直线而非圆角</FixItem>
-              <FixItem>✅ 修复最快圈秒差显示为0的问题</FixItem>
-              <FixItem>✅ 修复G力球方向错误</FixItem>
-              <FixItem>✅ 修复弯道检测不稳定</FixItem>
-              <FixItem>✅ 优化UI布局和交互</FixItem>
-            </div>
-          </Section>
+                {!i && (
+                  <a
+                    className="inline-block mt-3 text-blue-300 hover:underline"
+                    href="https://github.com/Power-Gloves/racehud/releases/tag/v3.1.0"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    查看图文教程与示例日志 ↗
+                  </a>
+                )}
+              </article>
+            ),
+          )}
         </div>
-
         {/* 底部 */}
-        <div className="sticky bottom-0 bg-[#1a1a1a] border-t border-[#303030] px-6 py-4 flex items-center justify-between">
-          <div className="text-sm text-slate-400">
-            导出在浏览器本地完成，不上传任何数据
-          </div>
+        <div className="shrink-0 bg-[#1a1a1a] border-t border-[#303030] px-6 py-4 flex items-center justify-between">
+          <div className="text-sm text-slate-400">历史配图由旧版代码重现</div>
           <button
             onClick={onClose}
-            className="px-6 py-2 bg-blue-500 hover:bg-blue-400 text-white font-semibold rounded-lg transition"
+            className="shrink-0 px-6 py-2 bg-blue-500 hover:bg-blue-400 text-white font-semibold rounded-lg transition"
           >
             开始使用
           </button>
         </div>
       </div>
-
-      <style>{`
-        @keyframes fadeIn {
-          from { opacity: 0; }
-          to { opacity: 1; }
-        }
-        @keyframes slideUp {
-          from { 
-            opacity: 0;
-            transform: translateY(30px);
-          }
-          to { 
-            opacity: 1;
-            transform: translateY(0);
-          }
-        }
-      `}</style>
-    </div>,
-    document.body
+    </dialog>
   )
 }
 
-function Section({ icon, title, badge, badgeColor = 'bg-orange-500', children }: {
+function Section({
+  icon,
+  title,
+  badge,
+  badgeColor = 'bg-orange-500',
+  children,
+}: {
   icon: string
   title: string
   badge?: string
@@ -276,14 +485,14 @@ function Section({ icon, title, badge, badgeColor = 'bg-orange-500', children }:
         <span className="text-2xl">{icon}</span>
         <h3 className="text-xl font-bold text-white">{title}</h3>
         {badge && (
-          <span className={`${badgeColor} text-white text-xs font-bold px-2 py-0.5 rounded-full`}>
+          <span
+            className={`${badgeColor} text-white text-xs font-bold px-2 py-0.5 rounded-full`}
+          >
             {badge}
           </span>
         )}
       </div>
-      <div className="space-y-3">
-        {children}
-      </div>
+      <div className="space-y-3">{children}</div>
     </div>
   )
 }
@@ -300,7 +509,15 @@ function FeatureTitle({ children }: { children: React.ReactNode }) {
   return <div className="font-semibold text-orange-300">{children}</div>
 }
 
-function HighlightCard({ icon, title, desc }: { icon: string; title: string; desc: string }) {
+function HighlightCard({
+  icon,
+  title,
+  desc,
+}: {
+  icon: string
+  title: string
+  desc: string
+}) {
   return (
     <div className="p-3 bg-[#252525] rounded-lg border border-[#404040] hover:border-orange-500/50 transition">
       <div className="flex items-center gap-2 mb-1">
