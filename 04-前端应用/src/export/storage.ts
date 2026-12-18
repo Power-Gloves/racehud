@@ -10,11 +10,13 @@ export async function createDiskOutput(destination?: FileSystemFileHandle) {
   try { writable = await handle.createWritable() }
   catch (error) { if (!destination) await root!.removeEntry(name).catch(() => {}); throw error }
   let closed = false
+  let length = 0
   const target = new StreamTarget(new WritableStream({
     // 小块顺序写，等上一次写完再创建下一个浏览器文件通道。
     async write(chunk) {
       try {
         await writable.write(chunk)
+        length = Math.max(length, chunk.position + chunk.data.byteLength)
       } catch (error) {
         if (error instanceof Error && /data.?pipe|out of memory/i.test(error.message))
           throw new Error('浏览器无法创建文件写入通道，请释放系统内存、关闭其他导出任务，使用普通窗口重试')
@@ -29,7 +31,13 @@ export async function createDiskOutput(destination?: FileSystemFileHandle) {
     if (!closed) { await writable.abort().catch(() => {}); closed = true }
     if (!destination) await root!.removeEntry(name).catch(() => {})
   }
-  return { target, remove, async finish() {
+  return { target, remove, async finish(gps?: Uint8Array<ArrayBuffer>, signal?: AbortSignal) {
+    // finalize may patch an earlier MP4 header. Append at EOF, not the last seek.
+    if (gps) for(let i=0;i<gps.length;i+=524288) {
+      signal?.throwIfAborted()
+      await writable.write({type:'write',position:length+i,data:gps.subarray(i,i+524288)})
+    }
+    signal?.throwIfAborted()
     await writable.close(); closed = true
     const file = await handle.getFile()
     if (!destination) cleanups.set(file, remove)

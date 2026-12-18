@@ -1,3 +1,4 @@
+import { CameraArt } from './LibraryPanel'
 import { videoLayout, HUD_W, HUD_H } from '../themes/layout'
 import { nextFrame } from '../telemetry/frameStep'
 import { forwardRef, ReactNode, useEffect, useRef, useState } from 'react'
@@ -12,6 +13,7 @@ export interface VideoMeta {
 interface Props {
   rotation: number
   onRotate: () => void
+  activity?: ReactNode
   sourceLabel?: string
   disabled?: boolean
   video: VideoFile | null
@@ -23,11 +25,12 @@ interface Props {
   hudOverlay?: ReactNode
   /** 数据是否就绪（用于显示空状态文案） */
   hasData?: boolean
+  onPick: () => void
   onReplay?: () => void
 }
 
 const PreviewStage = forwardRef<HTMLVideoElement, Props>(
-  ({ rotation, onRotate, sourceLabel, disabled, video, videoMeta, currentTime, onTimeUpdate, onLoaded, hudOverlay, hasData, onReplay }, ref) => {
+  ({ rotation, onRotate, activity, sourceLabel, disabled, video, videoMeta, currentTime, onTimeUpdate, onLoaded, hudOverlay, hasData, onReplay, onPick }, ref) => {
     const [mediaError, setMediaError] = useState(false)
     const [playing, setPlaying] = useState(false)
     useEffect(() => { setMediaError(false); setPlaying(false) }, [video])
@@ -157,13 +160,13 @@ const PreviewStage = forwardRef<HTMLVideoElement, Props>(
             视觉比例严格一致——预览效果 = 全屏效果 = 导出效果（WYSIWYG）。 */}
         <div
           ref={stageWrapRef}
-          className="flex-auto overflow-hidden min-h-0 flex items-center justify-center p-3"
+          className="relative flex-auto overflow-hidden min-h-0 flex items-center justify-center p-3"
         >
           <div
             className="relative bg-black shadow-lg"
             style={{
-              width: stage.w || 'auto',
-              height: stage.h || 'auto',
+              width: !video && !hasData ? '100%' : stage.w || 'auto',
+              height: !video && !hasData ? '100%' : stage.h || 'auto',
             }}
           >
             {/* 内部画布：固定 1920 宽（跟视频真实分辨率脱钩），所有 widget 在 1920 坐标系里画。
@@ -213,10 +216,11 @@ const PreviewStage = forwardRef<HTMLVideoElement, Props>(
               </span>
             )}
             {!video && !hasData && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center text-gray-66 gap-2">
-                <div className="empty-ribbon"><i/><i/><i/></div>
-                <div className="empty-title">载入赛道视频</div>
-                <div className="text-sm">拖入 MP4 或 MOV，也可以只拖入 DLAP / VBO 复盘</div>
+              <div className="stage-intro">
+                <CameraArt />
+                <h2>导入赛道素材</h2>
+                <span>拖入视频或 GPS 日志</span>
+                <button type="button" onClick={onPick} disabled={disabled}>选择素材</button>
               </div>
             )}
             {!video && hasData && (
@@ -226,6 +230,7 @@ const PreviewStage = forwardRef<HTMLVideoElement, Props>(
               </button>
             )}
           </div>
+          {activity}
         </div>
 
         {/* 3. 进度条 */}
@@ -240,7 +245,7 @@ const PreviewStage = forwardRef<HTMLVideoElement, Props>(
               video ? 'cursor-pointer' : 'cursor-not-allowed opacity-40'
             }`}
             style={{
-              background: `linear-gradient(90deg, #747378 ${progress * 100}%, #323232 ${progress * 100}%)`,
+              background: `linear-gradient(90deg, var(--accent) ${progress * 100}%, #48484b ${progress * 100}%)`,
             }}
             onMouseDown={video && !disabled ? onProgressMouseDown : undefined}
           >
@@ -254,32 +259,17 @@ const PreviewStage = forwardRef<HTMLVideoElement, Props>(
         {/* 4. 控制条 */}
         <div className="stage-controls flex items-center justify-between px-4 py-1 shrink-0">
           <span className="stage-angle">{rotation}°</span>
-          {/* 中：上一帧 / 大播放 / 下一帧 */}
-          <div className="flex items-center gap-8">
-            <button
-              onClick={() => stepFrame(-1)}
-              disabled={!video || disabled}
-              className="px-4 py-1.5 bg-primary hover:opacity-90 disabled:bg-black-18 disabled:text-gray-66 text-white font-medium rounded text-sm transition"
-            >
-              ← 上一帧
+          <div className="frame-controls" role="group" aria-label="视频播放控制">
+            <button aria-label="上一帧" title="上一帧" onClick={() => stepFrame(-1)} disabled={!video || disabled}>
+              <svg viewBox="0 0 20 20" aria-hidden="true" fill="currentColor"><path d="M3 4h2v12H3zm13 0v12L6 10z"/></svg>
+              <span>上一帧</span>
             </button>
-            <button
-              aria-label={playing ? "暂停" : "播放"} onClick={togglePlay}
-              disabled={!video || disabled}
-              className="cursor-pointer outline-0 disabled:cursor-not-allowed disabled:opacity-50 hover:scale-105 transition"
-            >
-              {playing ? (
-                <PauseIcon className="h-[38px] w-[38px]" />
-              ) : (
-                <PlayIcon className="h-[38px] w-[38px]" />
-              )}
+            <button className="frame-play" aria-label={playing ? "暂停" : "播放"} onClick={togglePlay} disabled={!video || disabled}>
+              {playing ? <PauseIcon /> : <PlayIcon />}
             </button>
-            <button
-              onClick={() => stepFrame(1)}
-              disabled={!video || disabled}
-              className="px-4 py-1.5 bg-primary hover:opacity-90 disabled:bg-black-18 disabled:text-gray-66 text-white font-medium rounded text-sm transition"
-            >
-              下一帧 →
+            <button aria-label="下一帧" title="下一帧" onClick={() => stepFrame(1)} disabled={!video || disabled}>
+              <span>下一帧</span>
+              <svg viewBox="0 0 20 20" aria-hidden="true" fill="currentColor"><path d="M15 4h2v12h-2zM4 4l10 6-10 6z"/></svg>
             </button>
           </div>
 

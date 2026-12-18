@@ -1,24 +1,54 @@
-import { useState } from 'react'
+import { lapClock } from '../telemetry/session'
+import { sectors } from '../tracks/sectors'
+import { useMemo, useState } from 'react'
 import { readScene, type SceneEntry, persist } from '../tracks/library'
 import type { Layout } from '../tracks/sessions'
+import { MiniMap } from './Instruments'
+import './library.css'
 export function Library({
+  picking,
+  hasGps,
+  best,
+  onLog,
+  reading,
+  error,
   list,
   layouts,
   active,
   change,
   close,
 }: {
+  picking: boolean
+  best?: number
+  hasGps: boolean
+  onLog?: (file: File) => Promise<void>
+  reading: boolean
+  error?: string | null
   list: SceneEntry[]
   layouts: Layout[]
   active?: Layout
   change: (entries: SceneEntry[], selection?: Layout) => void
   close: () => void
 }) {
+  const bends = useMemo(
+    () =>
+      layouts.map(
+        (l) => sectors(l, 0).filter((s) => s.name.startsWith('T')).length,
+      ),
+    [layouts],
+  )
   const [msg, info] = useState('')
   function save(entries: SceneEntry[], selection?: Layout) {
     try {
       persist(entries)
-      change(entries, selection)
+      change(
+        entries,
+        selection ??
+          (entries.some((e) => e.layout === active) ||
+          active?.track.id === 'mailang'
+            ? active
+            : undefined),
+      )
       info('已更新本浏览器的赛道库。')
     } catch {
       info('无法保存，请检查浏览器存储空间或隐私设置。')
@@ -37,88 +67,124 @@ export function Library({
     }
   }
   return (
-    <div className="rh-shade">
-      <section className="rh-card" role="dialog" aria-label="本地赛道库">
+    <div className={picking ? 'rh-shade track-home' : 'rh-shade'}>
+      <section
+        className="rh-card track-library"
+        role="dialog"
+        aria-label="本地赛道库"
+      >
         <header>
           <h2>赛道库</h2>
-          <button onClick={close}>完成</button>
+          <button onClick={close}>{picking ? '返回工作台' : '完成'}</button>
         </header>
-        <small>
-          新日志会按轨迹和方向自动匹配。多个布局重合时可点选，系统仍会检查 GPS
-          是否匹配。
-        </small>
         <div className="rh-chips">
-          <button
-            onClick={() => {
-              change(list)
-              close()
-            }}
-          >
-            自动匹配
-          </button>
-        </div>
-        {layouts.map((l) => {
-          const item = list.find((e) => e.layout === l)
-          return (
-            <div className="rh-grid" key={l.track.id}>
-              <button
-                aria-pressed={l === active}
-                onClick={() => {
-                  change(list, l)
-                  close()
+          {onLog && (
+            <label className="track-upload" title="拖入 DLAP / VBO 自动匹配赛道">
+              {reading ? '读取中…' : '导入 GPS 日志'}
+              <input
+                type="file"
+                accept=".dlap,.vbo"
+                disabled={reading}
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  if (file) void onLog(file)
+                  e.target.value = ''
                 }}
-              >
-                {l.track.name}
-              </button>
-              <small>
-                {l.track.layout} · {l.length.toFixed(0)} m
-              </small>
-              {item ? (
-                <>
-                  <button
-                    onClick={() => {
-                      const a = document.createElement('a')
-                      a.href = URL.createObjectURL(
-                        new Blob([item.json], { type: 'application/json' }),
-                      )
-                      a.download = l.track.id + '.json'
-                      a.click()
-                      setTimeout(() => URL.revokeObjectURL(a.href), 5000)
-                    }}
-                  >
-                    备份
-                  </button>
-                  <button
-                    onClick={() => {
-                      if (confirm('从本浏览器移除 ' + l.track.name + '？'))
-                        save(list.filter((e) => e !== item))
-                    }}
-                  >
-                    移除
-                  </button>
-                </>
-              ) : (
-                <small>内置</small>
-              )}
-            </div>
-          )
-        })}
-        <label>
-          导入赛道文件
-          <input
-            type="file"
-            accept=".json"
-            onChange={(e) => {
-              const file = e.target.files?.[0]
-              if (file) void add(file)
-              e.target.value = ''
-            }}
-          />
-        </label>
-        <small>
-          使用 RaceHUD 赛道
-          JSON，包含地理原点、方向、中心线和两侧半宽。航拍图需要先标定。只保存赛道几何，不保存车手日志或视频。
-        </small>
+              />
+            </label>
+          )}
+          {hasGps && (
+            <button
+              onClick={() => {
+                change(list)
+                close()
+              }}
+            >
+              自动匹配
+            </button>
+          )}
+          <label className="track-upload track-add">
+            导入赛道 JSON
+            <input
+              type="file"
+              accept=".json"
+              disabled={reading}
+              onChange={(e) => {
+                const file = e.target.files?.[0]
+                if (file) void add(file)
+                e.target.value = ''
+              }}
+            />
+          </label>
+        </div>
+        {onLog && error && <output>{error}</output>}
+        <div className="track-list">
+          {layouts.map((l, i) => {
+            const item = list.find((e) => e.layout === l)
+            return (
+              <div className="track-row" key={l.track.id}>
+                <button
+                  className="track-choice"
+                  aria-label={l.track.name}
+                  disabled={reading}
+                  aria-pressed={l === active}
+                  onClick={() => {
+                    change(list, l)
+                    if (!picking) close()
+                  }}
+                >
+                  <span className="track-art"><MiniMap track={l.track} /></span>
+                  <span>
+                    <span className="track-origin" title={`版本 v${l.track.version}`}>
+                      {item ? '本地' : '内置'} · {l.track.layout === 'main' ? '主赛道' : l.track.layout}
+                    </span>
+                    <strong>{l.track.name}</strong>
+                    <small>
+                      {l.track.direction === 'forward' ? '正向' : '反向'} ·{' '}
+                      {l.length.toFixed(0)} m · 约 {bends[i]} 弯
+                    </small>
+                  </span>
+                  <span className="track-enter">
+                    {l === active ? '当前' : picking ? '进入 ›' : '选择 ›'}
+                  </span>
+                </button>
+                {(item || (active === l && best != null)) && <div className="track-controls">
+                  {item && <small>v{l.track.version}</small>}
+                  {active === l && best != null && (
+                    <span className="track-stat">
+                      本节最快 {lapClock(best, 3)}
+                    </span>
+                  )}
+                  {item ? (
+                    <>
+                      <button
+                        onClick={() => {
+                          const a = document.createElement('a')
+                          a.href = URL.createObjectURL(
+                            new Blob([item.json], { type: 'application/json' }),
+                          )
+                          a.download = l.track.id + '.json'
+                          a.click()
+                          setTimeout(() => URL.revokeObjectURL(a.href), 5000)
+                        }}
+                      >
+                        备份
+                      </button>
+                      <button
+                        onClick={() => {
+                          if (confirm('从本浏览器移除 ' + l.track.name + '？'))
+                            save(list.filter((e) => e !== item))
+                        }}
+                      >
+                        移除
+                      </button>
+                    </>
+                  ) : null}
+                </div>}
+              </div>
+            )
+          })}
+        </div>
         {msg && <output>{msg}</output>}
       </section>
     </div>

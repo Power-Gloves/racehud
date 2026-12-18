@@ -17,6 +17,7 @@ import {
   VideoSampleSink, AudioBufferSink,
 } from 'mediabunny'
 import { videoToGps, validateRange } from '../telemetry/time'
+import { packGps } from '../telemetry/racehudGps'
 import { createSession } from '../telemetry/session'
 import type { Theme } from '../themes'
 import type { Sample, VboMeta } from '../types'
@@ -37,6 +38,7 @@ export interface ExportRange {
 }
 
 export interface ExportOptions {
+  embedGps?: boolean
   rotation?: number
   onPhase?: (phase: string) => void
   destination?: FileSystemFileHandle
@@ -77,6 +79,8 @@ export async function exportVideo(opts: ExportOptions): Promise<Blob> {
     const videoTrack = await input.getPrimaryVideoTrack()
     if (!videoTrack) throw new Error('视频没有视频轨')
     const range = validateRange(opts.range.startSec, opts.range.endSec, await input.computeDuration())
+    const gpsTime = (sec:number) => videoToGps(sec,opts.data.meta.startTime,opts.dataOffsetMs,opts.videoOffsetMs)
+    const gps = opts.embedGps === false ? undefined : packGps(opts.data,gpsTime(range.startSec),gpsTime(range.endSec))
     const audioTrack = await input.getPrimaryAudioTrack()
 
     // 输出尺寸
@@ -138,6 +142,18 @@ export async function exportVideo(opts: ExportOptions): Promise<Blob> {
       let frameCount = 0
 
       // 保持视频解码器连续工作，避免每隔五秒重新定位并解码前一个关键帧。
+      // Chromium on Windows can stall when passing hardware-decoded AVC
+      // surfaces through canvas to a concurrent encoder. Scope this hint
+      // to the private export track. Keep the output encoder automatic.
+      if (typeof VideoDecoder !== 'undefined' && /Windows/.test(navigator.userAgent) && /Chrome\//.test(navigator.userAgent)
+          && await videoTrack.getCodec() === 'avc' && sourceW * sourceH <= 1920 * 1080) {
+        const config = await videoTrack.getDecoderConfig()
+        if (config) {
+          const software = { ...config, hardwareAcceleration: 'prefer-software' as const }
+          if (await VideoDecoder.isConfigSupported(software).then(r => r.supported, () => false))
+            videoTrack.getDecoderConfig = async () => software
+        }
+      }
       const videoSink = new VideoSampleSink(videoTrack)
       const audioBufferSink = audioTrack && audioSource ? new AudioBufferSink(audioTrack) : null
       async function writeAudio(windowStart: number, windowEnd: number) {
@@ -176,7 +192,7 @@ export async function exportVideo(opts: ExportOptions): Promise<Blob> {
         } finally {
           sample.close()
         }
-        const gpsT = videoToGps(frameStart, opts.data.meta.startTime, opts.dataOffsetMs, opts.videoOffsetMs)
+        const gpsT = gpsTime(frameStart)
         outputCtx.save()
         outputCtx.scale(W / HUD_W, H / HUD_H)
         renderHud(outputCtx as CanvasRenderingContext2D, theme, {
@@ -210,7 +226,7 @@ export async function exportVideo(opts: ExportOptions): Promise<Blob> {
       await output.finalize()
       if (signal?.aborted) throw new Error('用户取消导出')
       opts.onPhase?.('正在写入磁盘')
-      const result = await disk.finish()
+      const result = await disk.finish(gps,signal)
       onProgress?.(1)
       return result
     } catch (e) {

@@ -17,9 +17,9 @@ export default function ChangelogModal({ isOpen, onClose }: Props) {
       />
       
       {/* 弹窗 */}
-      <div className="relative bg-gradient-to-br from-[#1a1a1a] to-[#0a0a0a] rounded-2xl shadow-2xl max-w-4xl w-full max-h-[85vh] overflow-hidden border border-orange-500/30 animate-slideUp">
+      <div className="relative bg-gradient-to-br from-[#1a1a1a] to-[#0a0a0a] rounded-2xl shadow-2xl max-w-4xl w-full max-h-[85vh] overflow-hidden border border-white/10 animate-slideUp">
         {/* 头部 */}
-        <div className="sticky top-0 z-10 bg-gradient-to-r from-orange-500 to-orange-600 px-6 py-4 flex items-center justify-between">
+        <div className="sticky top-0 z-10 bg-gradient-to-r from-[#223858] to-[#1d2534] px-6 py-4 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 bg-white/20 rounded-full flex items-center justify-center">
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
@@ -27,8 +27,8 @@ export default function ChangelogModal({ isOpen, onClose }: Props) {
               </svg>
             </div>
             <div>
-              <h2 className="text-2xl font-bold text-white">RaceHUD v3.0.0</h2>
-              <p className="text-sm text-orange-100">工作台、九套画面主题与原分辨率合成</p>
+              <h2 className="text-2xl font-bold text-white">RaceHUD v3.1.0</h2>
+              <p className="text-sm text-orange-100">素材管理 · 时间轴 · 赛道复盘</p>
             </div>
           </div>
           <button
@@ -41,8 +41,15 @@ export default function ChangelogModal({ isOpen, onClose }: Props) {
 
         {/* 内容 */}
         <div className="overflow-y-auto max-h-[calc(85vh-80px)] px-6 py-6 space-y-6">
-          <Section icon="◩" title="v3.0.0 赛道工作台" badge="NEW">
-            <p className="text-slate-300 leading-7">素材加载后自动收起侧栏，点击顶部素材管理可重新打开。画面主题支持大图选取，单圈可用时间轴的导出按钮或右栏选择。旋转会同步应用到导出的视频，仪表保持正向。</p>
+          <Section icon="◩" title="v3.1.0 赛道工作台" badge="NEW" badgeColor="bg-blue-500">
+            <p>导出 MP4 默认保留 GPS。重新导入即可复盘，分享前可关闭嵌入。</p>
+            <p>视频与 GPS 统一导入。素材卡展示实拍缩略图、GPS 走线和最快圈。</p>
+            <p>时间轴新增视频缩略图、过线标记和悬停读数。编码时可查看处理速度与预计剩余时间。</p>
+            <p>麦浪三维复盘支持纯 GPS、双车对比、分段分析、比赛回放和三维视频导出。</p>
+            <a className="inline-block mt-3 text-blue-300 hover:underline" href="https://github.com/Power-Gloves/racehud/releases/tag/v3.1.0" target="_blank" rel="noopener noreferrer">查看图文教程与示例日志 ↗</a>
+          </Section>
+          <Section icon="◩" title="v3.0.0 赛道工作台">
+            <p className="text-slate-300 leading-7">点击顶部素材管理可展开或收起侧栏。画面主题支持大图选取，单圈可用时间轴的导出按钮或右栏选择。旋转会同步应用到导出的视频，仪表保持正向。</p>
             <p className="mt-3 text-slate-300 leading-7">修正高分辨率合成、换视频后残留偏移、回拖圈榜消失和缩放后时间轴定位。自动分圈的秒差以最快完整圈为参考，外置设备秒差保留原始读数。VBO 可选文件起跑线。</p>
           </Section>
           <Section icon="📈" title="v2.5.0 双圈速度与秒差分析" badge="历史">
@@ -228,7 +235,7 @@ export default function ChangelogModal({ isOpen, onClose }: Props) {
           </div>
           <button
             onClick={onClose}
-            className="px-6 py-2 bg-orange-500 hover:bg-orange-400 text-white font-semibold rounded-lg transition"
+            className="px-6 py-2 bg-blue-500 hover:bg-blue-400 text-white font-semibold rounded-lg transition"
           >
             开始使用
           </button>

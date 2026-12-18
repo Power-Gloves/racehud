@@ -1,0 +1,3 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500">
+<defs><path id="lap" d="M-30 80L155 260C212 317 125 371 84 312L38 242C1 189-46 246-12 296L250 574M566 -40L742 128C778 164 733 210 690 173L628 123C574 76 524 143 572 193L862 481"/></defs>
+<g fill="none" stroke-linejoin="round"><use href="#lap" stroke="#6993bf" stroke-width="34"/><use href="#lap" stroke="#141922" stroke-width="31"/><use href="#lap" stroke="#6aa7e6" stroke-width="2" stroke-dasharray="8 8"/></g></svg>

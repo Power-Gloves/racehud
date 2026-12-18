@@ -58,12 +58,13 @@ export async function parseTopLevelBoxes(file: File): Promise<Box[]> {
     const type = asciiAt(head, 4, 4)
     let headerSize = 8
     if (size === 1) {
+      if (head.length < 16) break
       const hi = dv.getUint32(8)
       const lo = dv.getUint32(12)
       size = hi * 2 ** 32 + lo
       headerSize = 16
     }
-    if (!isPrintableType(type) || size <= 0) break
+    if (!isPrintableType(type) || size < headerSize) break
     boxes.push({ type, offset: off, size, headerSize })
     off += size
   }

@@ -1,6 +1,9 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { ParsedVbo, Sample, VboMeta } from './types'
+import { useFilmstrip } from './components/filmstrip'
+import { selectMedia } from './telemetry/media'
 import type { VideoFile } from './types'
+import { Icon } from './mailang/Instruments'
+import { StageActivity } from './components/StageActivity'
 import PreviewStage from './components/PreviewStage'
 import Timeline from './components/Timeline'
 import LibraryPanel from './components/LibraryPanel'
@@ -12,15 +15,16 @@ import LapCompare from './components/LapCompare'
 import { createSession } from './telemetry/session'
 import { exportPlan } from './export/plan'
 import './workspace.css'
+import './refresh.css'
 import { HUD_W, HUD_H } from './themes/layout'
 import { DEFAULT_THEME_ID, getTheme, type HudFrame } from './themes'
-import { autoSync, type AutoSyncResult } from './telemetry'
+import { autoSync, readVideoGps, parseTelemetryFile, type AutoSyncResult } from './telemetry'
 import { useTelemetry } from './hooks/useTelemetry'
 import { usePairing } from './hooks/usePairing'
 import { createStartLightsCue } from './themes/startLights'
 import { getComparableLaps } from './telemetry/lapCompare'
 
-const VERSION = 'v3.0.0'
+const VERSION = 'v3.1.0'
 
 export default function App() {
   const { data, finishLine, crossings, fileLine, autoLapPos, loadData, updateGate, unloadData } = useTelemetry()
@@ -33,7 +37,7 @@ export default function App() {
   const { videoOffsetMs, setVideoOffsetMs, dataOffsetMs, setDataOffsetMs, playheadT, setPlayheadT,
     locked, setLocked, syncing, setSyncing, syncMsg, setSyncMsg, syncGeneration, syncAbortRef, resetPair } = usePairing()
   const [rotation, setRotation] = useState(0)
-  const [library, setLibrary] = useState(false)
+  const [libraryVisible, setLibraryVisible] = useState(true)
   const [phase, setPhase] = useState('')
   const [loading, setLoading] = useState(false)
   const [themeId, setThemeId] = useState<string>(DEFAULT_THEME_ID)
@@ -46,15 +50,17 @@ export default function App() {
     customStartSec: settings.customStart,
     customEndSec: settings.customEnd,
   }
-  const dataGeneration = useRef(0)
-  const videoGeneration = useRef(0)
-
-  // 工作模式：'video-only' = 带GPS的视频；'video+data' = 视频 + 外置GPS
-  type Mode = 'video-only' | 'video+data'
-  const [mode, setMode] = useState<Mode>('video-only')
-
-  const needsMedia = !video || (!data && mode === 'video+data')
-  const libraryVisible = library || needsMedia
+  const [log, setLog] = useState<File | null>(null)
+  const picker = useRef<HTMLInputElement>(null)
+  const mediaGeneration = useRef(0)
+  const [readProgress,setReadProgress] = useState<number>()
+  const task = loading ? (log ? '正在导入 GPS 日志' : '正在读取视频定位')
+    : syncing ? (readProgress === 1 ? '正在匹配时间轴' : '正在智能对齐') : undefined
+  useEffect(()=>{
+    if (!syncMsg || syncing || loading) return
+    const timeout = setTimeout(()=>setSyncMsg(null),syncMsg.startsWith('✓') ? 2400 : 6500)
+    return ()=>clearTimeout(timeout)
+  },[syncMsg,syncing,loading,setSyncMsg])
   const theme = useMemo(() => getTheme(themeId), [themeId])
 
   const [dragHover, setDragHover] = useState(false)
@@ -66,9 +72,10 @@ export default function App() {
 
   // 更新说明弹窗状态
   const [showChangelog, setShowChangelog] = useState(false)
-  const [studio, setStudio] = useState(location.hash === '#mailang-local')
+  const [studio, setStudio] = useState(() => ['#mailang-local', '#tracks'].includes(location.hash))
   const [showLapCompare, setShowLapCompare] = useState(false)
 
+  const strip = useFilmstrip(video?.file, exporting || syncing || loading || studio || showLapCompare)
   async function handleExport() {
     if (!video || !data || !videoMeta || !plan || exporting || syncing || loading) return
     const { startSec, endSec, name, outputWidth, outputHeight } = plan
@@ -78,7 +85,7 @@ export default function App() {
     setExporting(true)
     setExportProgress(0)
     videoRef.current?.pause()
-    setSyncMsg('正在导出，请勿关闭页面…')
+    setSyncMsg(null)
     const abort = new AbortController()
     exportAbortRef.current = abort
     
@@ -91,6 +98,7 @@ export default function App() {
       const { exportVideo, downloadBlob } = await import('./export/exporter')
       setPhase('正在编码')
       const blob = await exportVideo({
+        embedGps: settings.embedGps,
         destination,
         videoFile: video.file,
         videoOffsetMs,
@@ -127,25 +135,6 @@ export default function App() {
     exportAbortRef.current?.abort()
   }
 
-  /** 切换模式：清空所有已加载内容，重置状态 */
-  function switchMode(next: Mode) {
-    if (next === mode) return
-    dataGeneration.current++
-    videoGeneration.current++
-    resetPair(0)
-    cancelExport()
-    setShowLapCompare(false)
-    resetOptions()
-    setLoading(false)
-    setLibrary(false)
-    setRotation(0)
-    setVideo(null)
-    setVideoMeta(null)
-    setVideoCurrentTime(0)
-    unloadData()
-    setMode(next)
-  }
-
   /**
    * 自动对齐：提取视频内嵌加速度，与 GPS 数据加速度互相关求时间偏移，
    * 据此调整 videoOffsetMs（保持 dataOffsetMs 不动）。
@@ -161,28 +150,33 @@ export default function App() {
     syncAbortRef.current = syncAbort
     setSyncing(true)
     setError(null)
-    setSyncMsg('正在智能对齐…')
+    setReadProgress(undefined)
+    setSyncMsg(null)
     try {
       const res: AutoSyncResult | null = await autoSync(
         video.file,
         data.samples,
-        (r) => { if (request === syncGeneration.current) setSyncMsg(`正在解析视频遥测… ${(r * 100).toFixed(0)}%`) },
+        (r) => { if (request === syncGeneration.current) setReadProgress(r) },
         syncAbort.signal,
       )
       if (request !== syncGeneration.current) return
       if (!res) {
-        setSyncMsg('该视频不含可识别的内嵌遥测（需 DJI / GoPro），请手动对齐')
+        setSyncMsg('未找到内嵌 GPS 或相机运动数据，请手动对齐')
         return
       }
       // lagSeconds 含义：data 索引 i 对应 video 索引 i+lag → video 时间 = data 时间 + lag
       // 时间轴换算：视频秒 = (playheadT - videoOffsetMs)/1000；GPS = startTime+(playheadT-dataOffsetMs)
       // 要让 video 比 data 晚 lag 秒：videoOffsetMs = dataOffsetMs - lag*1000
-      if (res.confidence < 0.1 || res.score < 0.3) {
+      if (!('saved' in res) && (res.confidence < 0.1 || res.score < 0.3)) {
         setSyncMsg('对齐信号不可靠，已保留原偏移，请手动对齐'); return
       }
       const newVideoOffset = dataOffsetMs - res.lagSeconds * 1000
       setVideoOffsetMs(newVideoOffset)
       setLocked(true)
+      if ('saved' in res) {
+        setSyncMsg('✓ 已恢复 RaceHUD 时间偏移 ' + (-res.lagSeconds).toFixed(3) + ' s')
+        return
+      }
       const conf = (res.confidence * 100).toFixed(0)
       setSyncMsg(`✓ 对齐完成（${res.videoTelemetry.model}，置信度 ${conf}%，偏移 ${res.lagSeconds.toFixed(2)}s）`)
     } catch (e: unknown) {
@@ -246,7 +240,7 @@ export default function App() {
   function moveVideo(offset: number) {
     if (!videoMeta || !videoRef.current || exporting || syncing || loading) return
     const time = Math.max(0, Math.min(videoMeta.duration, (playheadT - offset) / 1000))
-    setSyncMsg('手动对齐')
+    setSyncMsg(null)
     setVideoOffsetMs(offset)
     videoRef.current.currentTime = time
     setVideoCurrentTime(time)
@@ -306,48 +300,69 @@ export default function App() {
     }
   }, [data, currentSample, gpsTimeAtPlayhead, laps, bestLap, currentLap, finishLine, settings.unit, startLights])
 
-  // 只接收最后一次选择的文件，失败也要移除旧的导出范围。
-  async function handleTelemetryFile(file: File) {
-    const request = ++dataGeneration.current
-    setLoading(true)
-    setError(null)
-    syncGeneration.current++
-    syncAbortRef.current?.abort()
-    setSyncing(false)
-    setSyncMsg('正在解析外置 GPS…')
-    cancelExport()
+  // 一次选择作为一个事务处理，旧视频的异步结果不能覆盖后选的日志。
+  async function updateMedia(nextVideo: File | null, nextLog: File | null) {
+    if (exporting) return
+    const request = ++mediaGeneration.current
+    const changed = nextVideo !== (video?.file ?? null)
+    const keepLog = nextLog && nextLog === log ? data : null
     setShowLapCompare(false)
+    resetOptions()
+    setLibraryVisible(true)
+    setLog(nextLog)
+    if (changed) {
+      videoRef.current?.pause()
+      setVideo(nextVideo ? {
+        file: nextVideo, name: nextVideo.name, size: nextVideo.size, url: URL.createObjectURL(nextVideo),
+      } : null)
+      setVideoMeta(null)
+      setVideoCurrentTime(0)
+      setRotation(0)
+    }
+    resetPair(keepLog?.meta.startTime ?? 0)
+    setLoading(false)
+    if (keepLog) return
+    unloadData()
+    if (!nextVideo && !nextLog) return
+
+    setLoading(true)
+    setReadProgress(undefined)
     try {
-      const { parseTelemetryFile } = await import('./telemetry')
-      const parsed = await parseTelemetryFile(file)
-      if (request !== dataGeneration.current) return
-      acceptData(parsed)
-    } catch (e) {
-      if (request === dataGeneration.current) {
-        clearData()
-        setError('解析失败：' + (e instanceof Error ? e.message : String(e)))
+      const raw = nextLog
+        ? await parseTelemetryFile(nextLog)
+        : await readVideoGps(nextVideo!, ratio => {
+            if (request === mediaGeneration.current)
+              setReadProgress(ratio)
+          })
+      if (request !== mediaGeneration.current) return
+      if (!raw) {
+        setSyncMsg('视频没有可用的 GPS，请添加 DLAP 或 VBO')
+        return
       }
+      const result = loadData(raw)
+      resetPair(raw.meta.startTime)
+      const origin = raw.meta.videoOrigin ?? raw.meta.startTime
+      setVideoOffsetMs(origin)
+      setPlayheadT(origin + (!changed && nextVideo ? (videoRef.current?.currentTime ?? 0) * 1000 : 0))
+      setSyncMsg('✓ 已导入' + (nextLog ? ' GPS 日志' : '视频定位') + (result.lapCount ? ' · ' + result.lapCount + ' 圈' : ''))
+    } catch (e) {
+      if (request !== mediaGeneration.current) return
+      setSyncMsg(null)
+      setError(nextLog ? '日志解析失败，请更换或移除文件。' + (e instanceof Error ? e.message : '')
+        : '无法读取视频定位信息，可添加 DLAP 或 VBO')
     } finally {
-      if (request === dataGeneration.current) setLoading(false)
+      if (request === mediaGeneration.current) setLoading(false)
     }
   }
 
-  function clearData() {
-    dataGeneration.current++
-    cancelExport()
-    resetPair(0)
-    resetOptions()
-    setShowLapCompare(false)
-    unloadData()
-    setLoading(false)
-  }
-
-  function acceptData(parsed: ParsedVbo) {
-    resetPair(parsed.meta.startTime)
-    setPlayheadT(parsed.meta.startTime + (videoRef.current?.currentTime ?? 0) * 1000)
-    setLibrary(false)
-    resetOptions()
-    return loadData(parsed)
+  function importFiles(files: FileList) {
+    if (exporting) return
+    const selection = selectMedia(Array.from(files))
+    if ('error' in selection) {
+      setError(selection.error)
+      return
+    }
+    void updateMedia(selection.video ?? video?.file ?? null, selection.log ?? log)
   }
 
   function changeGate(position: number | null, useFile = false) {
@@ -356,73 +371,12 @@ export default function App() {
     setSettings(prev => prev.exportMode === 'lap' ? { ...prev, selectedLap: undefined } : prev)
   }
 
-  // 选择视频：建 blob URL +（若无外部数据）探测视频内嵌 GPS 遥测当数据源
-  async function handleVideoChosen(v: VideoFile, selectedMode = mode) {
-    const request = ++videoGeneration.current
-    if (selectedMode === 'video-only') dataGeneration.current++
-    cancelExport()
-    setShowLapCompare(false)
-    resetPair(selectedMode === mode && mode === 'video+data' ? data?.meta.startTime ?? 0 : 0)
-    resetOptions()
-    setRotation(0)
-    setLibrary(false)
-    setVideo(v)
-    setVideoMeta(null)
-    setVideoCurrentTime(0)
-
-    // 若已有外部 DLAP/VBO 数据，不覆盖
-    if (selectedMode === 'video+data') return
-    setLoading(true)
-    unloadData()
-
-    // 探测视频内嵌遥测
-    try {
-      setSyncMsg('正在检测视频内嵌遥测…')
-      const { extractVideoTelemetry } = await import('./telemetry')
-      const vt = await extractVideoTelemetry(v.file, (r) =>
-        { if (request === videoGeneration.current) setSyncMsg(`正在解析视频遥测… ${(r * 100).toFixed(0)}%`) })
-      if (request !== videoGeneration.current) return
-      if (vt?.hasGps && vt.samples && vt.samples.length > 1) {
-        // 视频自带 GPS → 组装 + 自动分圈（场景3）
-        const samples = vt.samples as unknown as Sample[]
-        const meta: VboMeta = {
-          startTime: samples[0].t,
-          endTime: samples[samples.length - 1].t,
-          duration: samples[samples.length - 1].t - samples[0].t,
-          model: vt.model,
-          source: 'gopro',
-          columns: ['lat', 'lng', 'speed', 'altitude', 'heading'],
-          sampleRate: Math.round((samples.length - 1) / Math.max(1, (samples[samples.length - 1].t - samples[0].t) / 1000)),
-          count: samples.length,
-        }
-        // 保存原始 samples 用于后续重新分圈
-        const lapInfo = acceptData({ samples, meta })
-        const lapMsg = lapInfo.lapCount > 0 ? `，自动分出 ${lapInfo.lapCount} 圈（可在右栏微调起跑线）` : ''
-        setSyncMsg(`✓ 已从 ${vt.model} 提取内嵌 GPS（${samples.length} 点）${lapMsg}`)
-      } else if (vt && !vt.hasGps) {
-        setSyncMsg(`${vt.model} 仅含加速度，请使用外置 GPS 模式`)
-      } else {
-        setSyncMsg('未检测到内嵌 GPS，请在素材管理中切换到外置模式')
-      }
-    } catch {
-      if (request === videoGeneration.current) setSyncMsg('未能读取视频遥测，请检查格式或使用外置 GPS')
-    } finally {
-      if (request === videoGeneration.current) setLoading(false)
-    }
-  }
-
   // 拖拽文件到页面任意位置
-  async function handleDrop(e: React.DragEvent) {
+  function handleDrop(e: React.DragEvent) {
     e.preventDefault()
     setDragHover(false)
     if (exporting) return
-    const files = Array.from(e.dataTransfer.files)
-    const gpsFile = files.find(f => /\.(vbo|dlap)$/i.test(f.name))
-    const videoFile = files.find(f => f.type.startsWith('video/') || /\.(mp4|mov)$/i.test(f.name))
-    const selectedMode = gpsFile ? 'video+data' : mode
-    if (selectedMode !== mode) switchMode(selectedMode)
-    if (gpsFile) void handleTelemetryFile(gpsFile)
-    if (videoFile) await handleVideoChosen({ file: videoFile, url: URL.createObjectURL(videoFile), name: videoFile.name, size: videoFile.size }, selectedMode)
+    importFiles(e.dataTransfer.files)
   }
 
   return (
@@ -438,46 +392,40 @@ export default function App() {
           <header className="work-top">
             <h1>RACE<span>HUD</span></h1>
             <button title="查看更新说明" className="version" onClick={() => setShowChangelog(true)}>{VERSION}</button>
-            <button disabled={exporting || needsMedia} aria-expanded={libraryVisible} onClick={() => setLibrary(!libraryVisible)}>素材管理</button>
+            <nav aria-label="工作台工具">
+            <button disabled={exporting} aria-expanded={libraryVisible} onClick={() => setLibraryVisible(visible => !visible)}><Icon name="folder" />素材管理</button>
             <button
               type="button"
               disabled={exporting || loading || syncing || !video || comparableLaps.length < 2}
               onClick={() => { videoRef.current?.pause(); setShowLapCompare(true) }}
               title={comparableLaps.length < 2 ? '需要至少两圈有完整 GPS 和视频覆盖的圈' : '比较两圈视频与行车线'}
               className="compare-action"
-            >双圈对比</button>
-            <button disabled={exporting || loading || syncing} onClick={() => { videoRef.current?.pause(); setStudio(true) }}>赛道设计</button>
-            <span role="status" className={error ? 'notice error' : 'notice'} title={error ?? syncMsg ?? ''}>{error ?? syncMsg ?? (mode === 'video-only' ? 'GoPro · 内嵌 GPS' : '外置 GPS · 可手动或智能对齐')}</span>
+            ><Icon name="compare" />双圈对比</button>
+            <button disabled={exporting || loading || syncing} onClick={() => { videoRef.current?.pause(); setStudio(true) }}><Icon name="map" />{data ? '赛道复盘' : '赛道库'}</button>
+            </nav>
           </header>
           <div className="work-body">
             <div className="work-grid">
               <div className="work-media" hidden={!libraryVisible}>
                 <fieldset disabled={exporting} className="h-full"><LibraryPanel
-                  mode={mode}
-                  onModeChange={switchMode}
                   data={data}
                   video={video}
-                  onTelemetryFile={handleTelemetryFile}
+                  log={log}
                   loading={loading}
-                  onChooseVideo={(v) => {
-                    if (v) handleVideoChosen(v)
-                    else {
-                      videoGeneration.current++
-                      if (mode === 'video-only') clearData()
-                      else resetPair(data?.meta.startTime ?? 0)
-                      resetOptions()
-                      setShowLapCompare(false)
-                      setVideo(null); setVideoMeta(null); setVideoCurrentTime(0)
-                      setRotation(0)
-                    }
-                  }}
-                  onClearData={clearData}
+                  error={error}
+                  info={strip.info} meta={videoMeta} laps={baseLaps}
+                  picker={picker}
+                  onFiles={importFiles}
+                  removeVideo={() => void updateMedia(null, log)}
+                  removeLog={() => void updateMedia(video?.file ?? null, null)}
                 /></fieldset>
               </div>
               {/* 中：预览舞台 */}
               <div className="min-w-0 min-h-0">
                 <PreviewStage
                   ref={videoRef}
+                  activity={<StageActivity task={task} progress={syncing && readProgress===1 ? undefined : readProgress}
+                    message={syncMsg} error={error} dismiss={()=>{setError(null);setSyncMsg(null)}}/>}
                   rotation={rotation} onRotate={() => setRotation(r => (r + 90) % 360)}
                   sourceLabel={data && !currentSample ? '当前时间无 GPS' : state?.deltaSource}
                   disabled={exporting}
@@ -487,6 +435,7 @@ export default function App() {
                   onLoaded={setVideoMeta}
                   onTimeUpdate={setVideoCurrentTime}
                   hasData={!!data}
+                  onPick={() => picker.current?.click()}
                   onReplay={loading || syncing ? undefined : () => setStudio(true)}
                   hudOverlay={hudFrame ? <HudCanvas theme={theme} frame={hudFrame} designWidth={HUD_W} designHeight={HUD_H} /> : null}
                 />
@@ -495,6 +444,7 @@ export default function App() {
               {/* 右：设置 */}
               <div className="min-w-0 min-h-0">
                 <SettingsPanel
+                  seconds={plan && plan.endSec - plan.startSec}
                   phase={phase}
                   rangeLabel={rangeError ?? (plan ? (plan.partial ? '片段 · ' : '') + plan.startSec.toFixed(2) + ' – ' + plan.endSec.toFixed(2) + ' 秒' : undefined)}
                   hasFileLine={!!data?.meta.fileLine} fileLine={fileLine} crossings={crossings}
@@ -518,25 +468,25 @@ export default function App() {
             </div>
 
             {/* 时间轴与圈选择 */}
-            <div className={data ? "work-timeline" : "work-empty"} aria-disabled={exporting}>
-              {data ? (
+            {data && <div className="work-timeline" aria-disabled={exporting}>
                 <Timeline
                   dataStartT={data.meta.startTime}
                   dataEndT={data.meta.endTime}
                   samples={data.samples}
                   dataOffsetMs={dataOffsetMs}
-                  onDataOffsetChange={t => { setSyncMsg('手动对齐'); setDataOffsetMs(t) }}
+                  onDataOffsetChange={t => { setSyncMsg(null); setDataOffsetMs(t) }}
                   videoOffsetMs={videoOffsetMs}
                   onVideoOffsetChange={moveVideo}
                   videoDuration={videoMeta?.duration ?? 0}
                   playheadT={playheadT}
                   onPlayheadChange={onPlayheadChange}
                   currentSample={currentSample}
+                  strip={strip}
                   videoName={video?.name}
                   locked={locked || syncing || exporting || loading}
                   onToggleLock={() => { if (!syncing && !exporting && !loading) setLocked(v => !v) }}
                   laps={baseLaps}
-                  onAutoSync={mode === 'video+data' && video && !exporting ? handleAutoSync : undefined}
+                  onAutoSync={log && video && !exporting ? handleAutoSync : undefined}
                   outputRange={plan}
                   syncing={syncing || loading}
                   onJumpToLap={(lap) => {
@@ -560,12 +510,7 @@ export default function App() {
                     })
                   }}
                 />
-              ) : (
-                <div className="bg-black-18 rounded-lg h-full flex items-center justify-center text-gray-66 text-sm border border-[#404243]">
-                  导入视频和 GPS 数据后显示时间轴
-                </div>
-              )}
-            </div>
+            </div>}
           </div>
         </section>
       </div>
@@ -576,13 +521,23 @@ export default function App() {
           useTrackGate={data?.meta.deltaSource === 'gps' && autoLapPos === null && !fileLine}
           relativeTime={data?.meta.relativeTime} videoDuration={videoMeta?.duration}
           samples={data?.samples} laps={comparableLaps} url={video?.url}
-          onClose={() => setStudio(false)}
+          onLog={!video && !data ? file => updateMedia(null, file) : undefined}
+          logError={error}
+          onClose={() => {
+            if (['#mailang-local', '#tracks'].includes(location.hash)) {
+              const url = new URL(location.href)
+              url.hash = ''
+              url.searchParams.delete('duel')
+              history.replaceState(history.state, '', url)
+            }
+            setStudio(false)
+          }}
         />
       </Suspense>}
       {showLapCompare && video && comparableLaps.length >= 2 && <LapCompare videoUrl={video.url} laps={comparableLaps} unit={settings.unit} onClose={() => setShowLapCompare(false)} />}
       {dragHover && (
-        <div className="absolute inset-0 bg-orange-500/10 border-4 border-dashed border-orange-400 pointer-events-none flex items-center justify-center z-50">
-          <div className="text-2xl text-orange-300 font-bold">放手以导入文件</div>
+        <div className="drop-zone absolute inset-0 bg-blue-500/10 border-4 border-dashed border-blue-400 pointer-events-none flex items-center justify-center z-50">
+          <div className="text-2xl text-blue-300 font-bold">放手以导入文件</div>
         </div>
       )}
 

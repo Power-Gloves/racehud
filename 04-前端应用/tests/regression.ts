@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { packGps, unpackGps, savedLag } from '../src/telemetry/racehudGps'
+import { embeddedGps, selectMedia } from '../src/telemetry/media'
 import { interpolateSampleAt } from '../src/telemetry/laps'
 import { autoDetectLaps } from '../src/telemetry/autoLap'
 import { alignAccel } from '../src/telemetry/align'
@@ -367,5 +369,55 @@ test('麦浪远端回头弯出口连续转向',()=>{
     const [a,b,c]=mailangRoad.slice(i-1,i+2)
     assert.ok((b[0]-a[0])*(c[1]-b[1])>(b[1]-a[1])*(c[0]-b[0]))
   }
+})
+test('统一入口按文件类型识别，顺序无关，同类重复或混入未知文件时整批拒绝', () => {
+  const file = (name: string) => ({ name, type: '' } as File)
+  const video = file('原片.MOV'), log = file('比赛.DLAP')
+  assert.deepEqual(selectMedia([video, log]), { video, log })
+  assert.deepEqual(selectMedia([log, video]), { video, log })
+  assert.deepEqual(selectMedia([video]), { video, log: undefined })
+  assert.deepEqual(selectMedia([log]), { video: undefined, log })
+  for (const files of [[video, file('2.mp4')], [log, file('2.vbo')], [video, file('1.txt')]])
+    assert.ok('error' in selectMedia(files))
+})
+test('内嵌定位需要有效的坐标和时间跨度，仅有加速度时不启用 GPS', () => {
+  const vt = {
+    device: 'gopro' as const, model: 'HERO', hasGps: true, durationSec: 1, sampleCount: 2,
+    accel: { t: [], mag: [], rate: 0, source: 'gopro' as const },
+    samples: [sample(1000), sample(2000)],
+  }
+  assert.equal(embeddedGps(vt)?.meta.startTime, 1000)
+  assert.equal(embeddedGps(null), undefined)
+  assert.equal(embeddedGps({ ...vt, hasGps: false }), undefined)
+  assert.equal(embeddedGps({ ...vt, samples: [sample(0), sample(0)] }), undefined)
+  assert.equal(embeddedGps({ ...vt, samples: vt.samples.map(s => ({ ...s, lat: 0, lng: 0 })) }), undefined)
+})
+function gpsFixture() {
+  const samples = [sample(0), sample(100), sample(200, 2, 50), sample(300, 2, 150),
+    sample(400, 2, 250), sample(500, 3, 50), sample(600, 3, 150)]
+  return {samples,meta:{startTime:0,endTime:600,duration:600,relativeTime:true,
+    source:'test',model:'test',sampleRate:10,columns:[],count:samples.length}}
+}
+test('单圈无缓冲时插值保留两个冲线点，再次导出仍可完整复盘',()=>{
+  const raw=gpsFixture()
+  const clip=unpackGps(packGps(raw,150,450))
+  assert.deepEqual(clip.samples.map(s=>s.t),[150,200,300,400,450])
+  assert.equal(clip.meta.relativeTime,true)
+  const again=unpackGps(packGps(clip,150,450))
+  assert.equal(createSession(again).bestLap?.lapNum,2)
+  assert.equal(createSession(again).bestLap?.lapTime,.3)
+  assert.equal(savedLag(again,raw.samples),-.15)
+})
+test('片头无定位时保留时间差，拒绝不同轨迹、空区间和损坏的 GPS 块',()=>{
+  const raw=gpsFixture()
+  const bytes=packGps(raw,-250,550)
+  const clip=unpackGps(bytes)
+  assert.equal(clip.samples[0].t,0)
+  assert.equal(savedLag(clip,raw.samples),.25)
+  assert.throws(()=>savedLag(clip,raw.samples.map(s=>({...s,lat:31}))))
+  assert.throws(()=>packGps(raw,700,800))
+  assert.throws(()=>unpackGps(bytes.slice(0,-1)))
+  bytes[24]=9
+  assert.throws(()=>unpackGps(bytes))
 })
 if (failures) process.exitCode = 1

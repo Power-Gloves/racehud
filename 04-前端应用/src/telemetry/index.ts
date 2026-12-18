@@ -7,7 +7,9 @@ import { alignAccel, accelFromSamples } from './align'
 import { parseVbo } from './vbo'
 import { parseDlap } from './dlap'
 import type { VideoTelemetryExtractor, VideoTelemetry, AlignResult, AccelSignal } from './types'
-import type { ParsedVbo } from '../types'
+import type { ParsedVbo, Sample } from '../types'
+import { readGps, savedLag } from './racehudGps'
+import { embeddedGps } from './media'
 
 export * from './types'
 export { alignAccel, accelFromSamples, parseVbo, parseDlap }
@@ -48,10 +50,11 @@ export async function extractVideoTelemetry(
   return null
 }
 
-export interface AutoSyncResult extends AlignResult {
-  /** 视频遥测信息（型号等），供 UI 展示 */
-  videoTelemetry: VideoTelemetry
+export async function readVideoGps(file: File, progress?: (ratio:number)=>void) {
+  return await readGps(file) ?? embeddedGps(await extractVideoTelemetry(file,progress))
 }
+
+export type AutoSyncResult = (AlignResult & {videoTelemetry: VideoTelemetry}) | { saved: true; lagSeconds: number }
 
 /**
  * 自动对齐：从视频提取加速度，与数据侧加速度互相关。
@@ -61,10 +64,13 @@ export interface AutoSyncResult extends AlignResult {
  */
 export async function autoSync(
   videoFile: File,
-  dataSamples: { t: number; acceleration?: number; gLong?: number; gLat?: number; speed: number }[],
+  dataSamples: Sample[],
   onProgress?: (ratio: number) => void,
   signal?: AbortSignal,
 ): Promise<AutoSyncResult | null> {
+  const stored = await readGps(videoFile)
+  signal?.throwIfAborted()
+  if (stored) return {saved:true,lagSeconds:savedLag(stored,dataSamples)}
   const vt = await extractVideoTelemetry(videoFile, onProgress)
   if (signal?.aborted) throw new Error('已取消对齐')
   if (!vt) return null

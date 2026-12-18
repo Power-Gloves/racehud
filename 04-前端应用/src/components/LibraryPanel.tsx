@@ -1,195 +1,383 @@
-import { useRef } from 'react'
-import { ParsedVbo } from '../types'
-import type { VideoFile } from '../types'
+import type { Filmstrip } from './filmstrip'
+import type { LapInfo } from '../types'
+import { hasFinish, lapClock } from '../telemetry/session'
+import { measureLapDistance } from '../telemetry/lapDistance'
+import { memo, type RefObject } from 'react'
+import type { ParsedVbo, VideoFile } from '../types'
+import { mediaTypes } from '../telemetry/media'
 
 interface Props {
-  data: ParsedVbo | null
+  info: Filmstrip['info']
+  meta: { width: number; height: number; duration: number } | null
+  laps: LapInfo[]
   video: VideoFile | null
-  onTelemetryFile: (file: File) => void
+  log: File | null
+  data: ParsedVbo | null
   loading: boolean
-  onChooseVideo: (v: VideoFile | null) => void
-  onClearData: () => void
-  /** 工作模式：仅视频 / 视频+外置数据。决定显示哪些槽位 */
-  mode?: 'video-only' | 'video+data'
-  /** 切换模式的回调（会清空所有已加载内容） */
-  onModeChange?: (mode: 'video-only' | 'video+data') => void
+  error: string | null
+  picker: RefObject<HTMLInputElement>
+  onFiles: (files: FileList) => void
+  removeVideo: () => void
+  removeLog: () => void
 }
 
-/**
- * 左栏：媒体与数据库
- *
- * 极简版：两个文件槽，一行一个。
- *   - 未选：虚线按钮「+ 选择文件」
- *   - 已选：文件名 · 元数据 · 关闭按钮
- */
-export default function LibraryPanel({ data, video, onTelemetryFile, loading, onChooseVideo, onClearData, mode = 'video+data', onModeChange }: Props) {
-  const dataInputRef = useRef<HTMLInputElement>(null)
-  const videoInputRef = useRef<HTMLInputElement>(null)
-
-  function chooseVideo(file: File) {
-    const url = URL.createObjectURL(file)
-    onChooseVideo({ file, url, name: file.name, size: file.size })
-  }
-
-  function clearVideo() {
-    onChooseVideo(null)
-  }
-
+export default function LibraryPanel({
+  meta,
+  info,
+  laps,
+  video,
+  log,
+  data,
+  loading,
+  error,
+  picker,
+  onFiles,
+  removeVideo,
+  removeLog,
+}: Props) {
+  const hint = !loading && !data && (log ? '请更换或移除 GPS 日志' : video ? '仅预览 · 请添加 DLAP 或 VBO' : null)
   return (
     <aside className="flex h-full w-full flex-col">
-      {/* 隐藏的 input — 通过 ref 触发 */}
       <input
-        ref={dataInputRef}
+        ref={picker}
         type="file"
-        accept=".vbo,.dlap"
+        multiple
+        accept={mediaTypes}
         className="hidden"
+        aria-label="视频和 GPS 日志"
         onChange={(e) => {
-          const f = e.target.files?.[0]
-          if (f) onTelemetryFile(f)
+          if (e.target.files?.length) onFiles(e.target.files)
           e.target.value = ''
         }}
       />
-      <input
-        ref={videoInputRef}
-        type="file"
-        accept=".mp4,.mov,video/*"
-        className="hidden"
-        onChange={(e) => {
-          const f = e.target.files?.[0]
-          if (f) chooseVideo(f)
-          e.target.value = ''
-        }}
-      />
-
-      <div className="flex flex-1 w-full flex-col gap-4 rounded-lg border border-[#404243] bg-bg p-4 overflow-y-auto">
-        {/* 标题 */}
-        <div className="flex items-center gap-2 text-sm font-semibold text-white">
+      <div className="flex flex-1 min-h-0 w-full flex-col overflow-y-auto">
+        <h2 className="flex items-center gap-2 text-sm font-semibold">
           <FolderIcon className="h-5 w-5" />
-          <span>{mode === 'video-only' ? '视频' : '媒体与数据'}</span>
-        </div>
-
-        <p className="text-xs leading-relaxed text-gray-66">
-          {mode === 'video-only'
-            ? '上传带 GPS 的视频（GoPro 等），自动提取 GPS / 速度并分圈。'
-            : '导入 DLAP 或 VBO 即可复盘。再选同场视频（MP4 / MOV），可手动或智能对齐。'}
-        </p>
-
-        <div className="h-px bg-[#303232]" />
-
-        {/* 数据文件槽：仅 video+data 模式显示 */}
-        {mode === 'video+data' && (
-          <FileSlot
-            label="数据文件"
-            accept=".vbo / .dlap"
-            name={data ? data.meta.model || '已加载' : ''}
-            meta={data ? `${(data.meta.duration / 60000).toFixed(2)} min · ${data.samples.length.toLocaleString()} pts` : ''}
-            onChoose={() => dataInputRef.current?.click()}
-            onClear={onClearData}
-          />
+          素材管理
+        </h2>
+        <button
+          type="button"
+          className="media-file"
+          onClick={() => picker.current?.click()}
+        >
+          <PlusIcon className="h-4 w-4" />
+          {video || log ? '添加或替换素材' : '添加素材'}
+        </button>
+        {video && (
+          <Asset
+            label="视频"
+            file={video.file}
+            remove={removeVideo}
+            detail={
+              meta
+                ? [
+                    meta.width + ' × ' + meta.height,
+                    lapClock(meta.duration).split('.')[0],
+                    info?.fps ? info.fps.toFixed(1) + ' fps' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                : (video.size / 1048576).toFixed(1) + ' MB'
+            }
+          >
+            {info?.poster && <img src={info.poster} alt="" />}
+          </Asset>
         )}
-
-        {/* 视频文件槽 */}
-        <FileSlot
-          label="视频文件"
-          accept="MP4 / MOV"
-          name={video?.name ?? ''}
-          meta={video ? `${(video.size / 1024 / 1024).toFixed(0)} MB` : ''}
-          onChoose={() => videoInputRef.current?.click()}
-          onClear={clearVideo}
-        />
-
-        {/* 模式 A 下若已加载视频但未含 GPS，给提示 */}
-        {mode === 'video-only' && video && !data && !loading && (
-          <div className="text-[11px] text-amber-300/90 bg-amber-900/20 border border-amber-500/30 rounded px-3 py-2 leading-relaxed">
-            ⚠ 该视频未检测到内嵌 GPS。若是 DJI 运动相机（无 GPS），请切换到「视频 + 外置 GPS」模式上传 .dlap / .vbo。
-          </div>
+        {(log || data) && (
+          <Asset
+            label={log ? 'GPS 日志' : '内嵌 GPS'}
+            file={log}
+            remove={log ? removeLog : undefined}
+            detail={
+              data
+                ? data.samples.length.toLocaleString() +
+                  ' 点 · ' +
+                  data.meta.sampleRate +
+                  ' Hz'
+                : loading
+                  ? ''
+                  : '读取失败'
+            }
+          >
+            {data && <Route data={data} />}
+          </Asset>
         )}
-
-        {/* 占位区：撑满剩余空间，把模式切换推到底部 */}
-        <div className="flex-1" />
-
-        {/* 模式切换（放底部，避免上方布局抖动） */}
-        {onModeChange && (
-          <div>
-            <div className="text-[11px] text-gray-66 mb-1.5 uppercase tracking-wider">工作模式</div>
-            <div className="grid grid-cols-2 gap-1 bg-black-18 rounded p-0.5">
-              <button
-                onClick={() => onModeChange('video-only')}
-                className={`text-xs py-2 px-2 rounded transition leading-tight ${
-                  mode === 'video-only'
-                    ? 'bg-[#404243] text-white font-semibold'
-                    : 'text-gray-66 hover:text-white'
-                }`}
-                title="仅上传带 GPS 的视频（GoPro 等）"
-              >
-                <div>带 GPS 的视频</div>
-                <div className="text-[10px] opacity-70 mt-0.5">GoPro</div>
-              </button>
-              <button
-                onClick={() => onModeChange('video+data')}
-                className={`text-xs py-2 px-2 rounded transition leading-tight ${
-                  mode === 'video+data'
-                    ? 'bg-[#404243] text-white font-semibold'
-                    : 'text-gray-66 hover:text-white'
-                }`}
-                title="上传视频 + 外置 GPS 数据（DLAP / VBO）"
-              >
-                <div>视频 + 外置 GPS</div>
-                <div className="text-[10px] opacity-70 mt-0.5">DJI / 任意 + DLAP</div>
-              </button>
-            </div>
-          </div>
-        )}
+        {data && <Summary data={data} laps={laps} />}
+        {hint && !error && <p className="text-sm text-gray-66">{hint}</p>}
+        {!video && !log && <MediaGuide />}
       </div>
     </aside>
   )
 }
 
-/* ============== FileSlot ============== */
-
-interface FileSlotProps {
-  label: string
-  accept: string
-  name: string
-  meta: string
-  onChoose: () => void
-  onClear: () => void
+export function CameraArt() {
+  return (
+    <svg className="camera-art" viewBox="0 0 220 110" aria-hidden="true">
+      <path
+        d="M7 88Q8 71 42 65L157 43C209 34 236 72 184 83L79 103Q5 117 7 88Z"
+        stroke="#479dff"
+        strokeWidth="2"
+        fill="none"
+      />
+      <use href="#asset-camera" x="55" y="5" />
+      <circle cx="171" cy="86" r="9" fill="#4ee8bf" opacity=".25" />
+      <circle cx="171" cy="86" r="4" fill="#4ee8bf" stroke="white" />
+    </svg>
+  )
 }
 
-function FileSlot({ label, accept, name, meta, onChoose, onClear }: FileSlotProps) {
-  const has = !!name
+function MediaGuide() {
   return (
-    <div className="flex flex-col gap-1.5">
-      <div className="flex items-center justify-between text-[11px] uppercase tracking-wider">
-        <span className="text-gray-66">{label}</span>
-        <span className="text-gray-66/70">{accept}</span>
+    <ul
+      title="视频 MP4 / MOV　·　GPS 日志 DLAP / VBO"
+      className="media-guide"
+      aria-label="支持的素材组合"
+    >
+      <li>
+        <strong>视频自带 GPS</strong>
+        <span>GoPro · 原片直读</span>
+        <svg viewBox="0 0 112 88" aria-hidden="true">
+          <defs>
+            <linearGradient id="camera-body" x2=".4" y2="1">
+              <stop stopColor="#7696bc" />
+              <stop offset=".4" stopColor="#314962" />
+              <stop offset="1" stopColor="#101b2c" />
+            </linearGradient>
+            <radialGradient id="camera-glass" cx=".35" cy=".25">
+              <stop stopColor="#b0ebff" />
+              <stop offset=".2" stopColor="#4694ff" />
+              <stop offset=".58" stopColor="#122755" />
+              <stop offset="1" stopColor="#030b18" />
+            </radialGradient>
+          </defs>
+          <g id="asset-camera" transform="rotate(-12 60 44)">
+            <rect
+              x="20"
+              y="19"
+              width="82"
+              height="57"
+              rx="10"
+              fill="#0a1425"
+              stroke="#415875"
+            />
+            <rect
+              x="14"
+              y="14"
+              width="82"
+              height="57"
+              rx="10"
+              fill="url(#camera-body)"
+              stroke="#98bde0"
+            />
+            <rect
+              x="23"
+              y="26"
+              width="25"
+              height="23"
+              rx="4"
+              fill="#101c32"
+              stroke="#93adce"
+            />
+            <path d="M33 33v10l8-5z" fill="#92d7ff" />
+            <path d="M24 58h6m2 0h6m2 0h6" stroke="#52bdff" strokeWidth="4" />
+            <rect
+              x="54"
+              y="17"
+              width="40"
+              height="40"
+              rx="8"
+              fill="#0c182d"
+              stroke="#809ebe"
+            />
+            <circle
+              cx="74"
+              cy="37"
+              r="16"
+              fill="url(#camera-glass)"
+              stroke="#344c70"
+              strokeWidth="3"
+            />
+            <circle cx="74" cy="37" r="6" fill="#050c1e" stroke="#4693ec" />
+            <circle cx="78" cy="33" r="2" fill="white" />
+          </g>
+        </svg>
+      </li>
+      <li>
+        <strong>视频 + GPS 日志</strong>
+        <span>大疆 · 智能对齐</span>
+        <svg viewBox="0 0 112 88" aria-hidden="true">
+          <g transform="rotate(-10 56 44)">
+            <rect
+              x="18"
+              y="12"
+              width="76"
+              height="44"
+              rx="7"
+              fill="#254942"
+              stroke="#90e4cd"
+            />
+            <path
+              d="M22 20h68M22 48h68"
+              stroke="#81c9b8"
+              strokeDasharray="5 4"
+              strokeWidth="4"
+            />
+            <path d="M52 26v16l13-8z" fill="#b6ffee" />
+            <rect
+              x="8"
+              y="46"
+              width="95"
+              height="28"
+              rx="6"
+              fill="#0d2b2b"
+              stroke="#4a998a"
+            />
+            <path
+              d="M13 61h9l4-4 5 10 5-16 5 13 5-7 5 4h10l4-5 4 12 5-15 5 10 4-5 5 3h10"
+              fill="none"
+              stroke="#62f0ca"
+              strokeWidth="2"
+              strokeLinejoin="round"
+            />
+            <path d="M56 43v36" stroke="white" />
+            <circle cx="56" cy="61" r="3" fill="white" />
+          </g>
+        </svg>
+      </li>
+      <li>
+        <strong>仅 GPS 日志</strong>
+        <span>圈速 · 三维复盘</span>
+        <svg viewBox="0 0 112 88" aria-hidden="true">
+          <g transform="rotate(-18 56 44)" fill="none">
+            <defs>
+              <path
+                id="media-circuit"
+                d="M22 64C4 64 5 44 17 33L34 18C44 9 56 15 52 27L47 40C44 49 56 52 61 43L71 25C79 11 99 18 99 32V51Q99 65 84 65Z"
+              />
+            </defs>
+            <use href="#media-circuit" stroke="#694829" strokeWidth="10" />
+            <use
+              href="#media-circuit"
+              y="-4"
+              stroke="#ffbd70"
+              strokeWidth="7"
+            />
+            <use
+              href="#media-circuit"
+              y="-4"
+              stroke="#684126"
+              strokeWidth="3"
+            />
+            <circle cx="73" cy="61" r="10" fill="#ffb158" opacity=".35" />
+            <circle
+              cx="73"
+              cy="61"
+              r="5"
+              fill="#ff9d30"
+              stroke="white"
+              strokeWidth="2"
+            />
+          </g>
+        </svg>
+      </li>
+    </ul>
+  )
+}
+
+const Route = memo(function Route({ data }: { data: ParsedVbo }) {
+  const pts = data.samples.filter(
+    (_, i) => i % Math.ceil(data.samples.length / 1600) === 0,
+  )
+  if (pts.length < 2) return null
+  const xs = pts.map((p) => p.lng * Math.cos((pts[0].lat * Math.PI) / 180)),
+    ys = pts.map((p) => -p.lat)
+  const x = Math.min(...xs),
+    y = Math.min(...ys)
+  const w = Math.max(...xs) - x,
+    h = Math.max(...ys) - y
+  const scale = Math.min(96 / (w || 1e-9), 50 / (h || 1e-9))
+  return (
+    <svg viewBox="0 0 104 58" aria-label="本次 GPS 轨迹">
+      <polyline
+        points={xs
+          .map(
+            (v, i) =>
+              (52 + (v - x - w / 2) * scale).toFixed(1) +
+              ',' +
+              (29 + (ys[i] - y - h / 2) * scale).toFixed(1),
+          )
+          .join(' ')}
+        fill="none"
+        stroke="#5fe5bb"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+})
+
+const Summary = memo(function Summary({
+  data,
+  laps,
+}: {
+  data: ParsedVbo
+  laps: LapInfo[]
+}) {
+  const complete = laps.filter((l) => hasFinish(laps, l, data.samples[0]?.t))
+  const best = complete.find((l) => l.isBest)
+  if (!best) return null
+  const distance = measureLapDistance(data.samples, best.startT, best.endT)
+  return (
+    <section className="session-summary">
+      <div>
+        最快圈 · 第 {best.lapNum} 圈 <span>共 {complete.length} 圈</span>
       </div>
-      {has ? (
-        <div className="flex items-center gap-2 rounded bg-black-18 px-3 py-2.5">
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-medium text-white" title={name}>
-              {name}
-            </div>
-            {meta && <div className="truncate text-[11px] text-gray-66 mt-0.5">{meta}</div>}
-          </div>
+      <strong>{lapClock(best.lapTime, 3)}</strong>
+      {distance && (
+        <span title="最快圈的 GPS 行车距离">
+          {distance.meters.toFixed(1)} m
+        </span>
+      )}
+    </section>
+  )
+})
+
+function Asset({
+  label,
+  file,
+  detail,
+  remove,
+  children,
+}: {
+  label: string
+  file: File | null
+  detail: string
+  remove?: () => void
+  children: React.ReactNode
+}) {
+  return (
+    <section className="asset-card" data-video={label === '视频'}>
+      <div>
+        <strong>{label}</strong>
+        {remove && (
           <button
-            onClick={onClear}
-            className="text-gray-66 hover:text-white shrink-0 p-1 -mr-1"
-            title="移除"
+            type="button"
+            onClick={remove}
+            aria-label={'移除' + label}
+            title={'移除' + label}
           >
             <XIcon className="h-4 w-4" />
           </button>
+        )}
+      </div>
+      {children}
+      {file && (
+        <div className="truncate" title={file.name}>
+          {file.name}
         </div>
-      ) : (
-        <button
-          onClick={onChoose}
-          className="flex w-full items-center justify-center gap-2 rounded border border-dashed border-[#404243] bg-black-18 px-3 py-3 text-sm text-gray-66 hover:border-orange-400/60 hover:text-orange-300 hover:bg-[#1f1f1f] transition"
-        >
-          <PlusIcon className="h-4 w-4" />
-          <span>选择文件</span>
-        </button>
       )}
-    </div>
+      <small>{detail}</small>
+    </section>
   )
 }
 
@@ -197,7 +385,13 @@ function FileSlot({ label, accept, name, meta, onChoose, onClear }: FileSlotProp
 
 function FolderIcon({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.8">
+    <svg
+      viewBox="0 0 24 24"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+    >
       <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
     </svg>
   )
@@ -205,7 +399,14 @@ function FolderIcon({ className }: { className?: string }) {
 
 function PlusIcon({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+    <svg
+      viewBox="0 0 24 24"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+    >
       <path d="M12 5v14M5 12h14" />
     </svg>
   )
@@ -213,7 +414,14 @@ function PlusIcon({ className }: { className?: string }) {
 
 function XIcon({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+    <svg
+      viewBox="0 0 24 24"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+    >
       <path d="M6 6l12 12M18 6l-12 12" />
     </svg>
   )

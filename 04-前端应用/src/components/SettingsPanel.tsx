@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { Icon } from '../mailang/Instruments'
+import { useState, useEffect } from 'react'
 import ThemePicker from './ThemePicker'
 
 
 export interface ExportSettings {
+  embedGps?: boolean
   vehicleType: 'car' | 'motor'
   unit: 'kph' | 'mph'
   resolution: '720p' | '1080p' | '2k' | '4k'
@@ -16,6 +18,7 @@ export interface ExportSettings {
 }
 
 interface Props {
+  seconds?: number
   phase: string
   rangeLabel?: string
   hasFileLine: boolean
@@ -53,12 +56,17 @@ export default function SettingsPanel({
   exporting, exportProgress, onCancelExport,
   themeId, onThemeChange,
   autoLapPos, onAutoLapPosChange, autoLapEnabled,
-  laps, videoDuration, phase, rangeLabel, hasFileLine, fileLine, crossings, onFileLine,
+  laps, seconds, videoDuration, phase, rangeLabel, hasFileLine, fileLine, crossings, onFileLine,
 }: Props) {
+  const [start,setStart]=useState(0)
+  useEffect(()=>setStart(exporting && phase==='正在编码' ? performance.now():0),[phase,exporting])
+  const elapsed=start ? (performance.now()-start)/1000 : 0
+  const progress=exportProgress ?? 0
+  const eta=progress>0 && elapsed>3 ? Math.ceil(elapsed*(1-progress)/progress) : null
   return (
     <div className="inspector">
     <fieldset disabled={exporting} className="inspector-scroll">
-      {/* HUD 主题 */}
+      <h2 className="inspector-title"><Icon name="settings" />画面与导出</h2>
       <Field label="画面主题">
         <ThemePicker themeId={themeId} onChange={onThemeChange} />
       </Field>
@@ -78,7 +86,7 @@ export default function SettingsPanel({
                   max={1000}
                   value={Math.round((autoLapPos ?? 0.5) * 1000)}
                   onChange={(e) => onAutoLapPosChange(parseInt(e.target.value, 10) / 1000)}
-                  className="flex-1 accent-orange-400"
+                  className="flex-1 accent-primary"
                 />
                 <button
                   onClick={() => onAutoLapPosChange(null)}
@@ -96,17 +104,17 @@ export default function SettingsPanel({
                   <div className="flex items-center justify-center gap-3">
                     <button
                       onClick={() => onAutoLapPosChange(Math.max(0, autoLapPos - 0.0005))}
-                      className="flex-1 px-2 py-2 text-xs font-bold bg-orange-500 hover:bg-orange-400 text-white rounded-lg transition shadow-sm"
+                      className="flex-1 px-2 py-2 text-xs font-bold bg-primary hover:brightness-110 text-white rounded-lg transition shadow-sm"
                       title="向前 0.05%"
                     >
                       ← 0.05%
                     </button>
-                    <div className="px-4 py-2 text-sm font-mono font-bold text-cyan-300 bg-[#1a1a1a] rounded-lg border border-cyan-500/40 min-w-[64px] text-center">
+                    <div className="px-4 py-2 text-sm font-mono font-bold text-blue-300 bg-black-18 rounded-lg min-w-[64px] text-center">
                       {(Math.round(autoLapPos * 2000) / 20).toFixed(2)}%
                     </div>
                     <button
                       onClick={() => onAutoLapPosChange(Math.min(1, autoLapPos + 0.0005))}
-                      className="flex-1 px-2 py-2 text-xs font-bold bg-orange-500 hover:bg-orange-400 text-white rounded-lg transition shadow-sm"
+                      className="flex-1 px-2 py-2 text-xs font-bold bg-primary hover:brightness-110 text-white rounded-lg transition shadow-sm"
                       title="向后 0.05%"
                     >
                       0.05% →
@@ -228,7 +236,7 @@ export default function SettingsPanel({
               type="checkbox"
               checked={settings.startLights ?? true}
               onChange={(e) => onChange({ ...settings, startLights: e.target.checked })}
-              className="accent-orange-400"
+              className="accent-primary"
             />
             冲线红灯
           </label>
@@ -279,6 +287,10 @@ export default function SettingsPanel({
       {exporting ? (
         <div className="space-y-2">
           {/* 进度条 */}
+          {eta!==null && seconds && phase==='正在编码' && <div className="encode-estimate">
+            <span>{(progress*seconds/elapsed).toFixed(2)}× 实时速度</span>
+            <span>预计剩余 {Math.floor(eta/60)}:{String(eta%60).padStart(2,'0')}</span>
+          </div>}
           <div className="relative h-3 rounded-full bg-black-18 overflow-hidden">
             <div
               className="absolute inset-y-0 left-0 bg-primary transition-all"
@@ -299,16 +311,24 @@ export default function SettingsPanel({
         </div>
       ) : (
         <>
+          <div className="gps-option" role="group" aria-label="嵌入 GPS 轨迹"
+            title="将精确位置和时间写入视频，公开分享前可关闭">
+            GPS
+            <Segment
+              options={[{ value: 'on', label: '开' }, { value: 'off', label: '关' }]}
+              value={settings.embedGps === false ? 'off' : 'on'}
+              onChange={v => onChange({ ...settings, embedGps: v === 'on' })}
+            />
+          </div>
           <button
+            aria-label="导出带 HUD 的视频" title="在浏览器本地导出，素材不会上传"
             onClick={onExport}
             disabled={!exportEnabled}
             className="w-full py-3 bg-primary hover:opacity-90 disabled:bg-black-18 disabled:text-gray-66 text-white font-semibold rounded text-base transition uppercase tracking-wider"
           >
-            导出带 HUD 的视频
+            <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" fill="none" aria-hidden="true"><path d="M12 15V3m-5 5 5-5 5 5M4 13v7h16v-7"/></svg>
+            <span>导出<span className="export-detail">带 HUD 的</span>视频</span>
           </button>
-          <p className="text-[10px] text-gray-66 text-center -mt-2">
-            导出在浏览器本地完成，不上传任何数据
-          </p>
         </>
       )}
     </div></div>
@@ -359,6 +379,7 @@ function Segment<T extends string>({ options, value, onChange }: {
       {options.map(opt => (
         <button
           key={opt.value}
+          aria-pressed={value === opt.value}
           onClick={() => onChange(opt.value)}
           className={`text-xs py-1.5 rounded transition ${
             value === opt.value
@@ -366,6 +387,9 @@ function Segment<T extends string>({ options, value, onChange }: {
               : 'text-gray-66 hover:text-white'
           }`}
         >
+          {['full','lap','custom'].includes(opt.value) && <svg className="scope-symbol" viewBox="0 0 24 24" stroke="currentColor" fill="none" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true">
+            <path d={opt.value==='full'?'M2 5H22V19H2ZM10 9L15 12L10 15Z':opt.value==='lap'?'M5 21V3L18 6L15 10L18 14L5 11M10 5L10 12':'M7 4H4V20H7M17 4H20V20H17M8 12H16'}/>
+          </svg>}
           {opt.label}
         </button>
       ))}
@@ -382,5 +406,6 @@ export function useDefaultSettings() {
     bufferBefore: 5,
     bufferAfter: 5,
     startLights: true,
+    embedGps: true,
   })
 }

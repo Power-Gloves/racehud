@@ -32,6 +32,7 @@ export interface Sample {
 
 export type FinishLine = { a: { lat: number; lng: number }; b: { lat: number; lng: number } }
 export interface VboMeta {
+  videoOrigin?: number // GPS time at the start of an exported clip, in ms
   relativeTime?: boolean
   fileLine?: FinishLine
   deltaSource?: 'gps' | 'device'

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   parseTelemetryFile,
-  extractVideoTelemetry,
+  readVideoGps,
   autoSync,
 } from '../telemetry'
 import { zero, type Driver, type Run } from '../tracks/sessions'
@@ -69,11 +69,17 @@ export function Drivers({
     const ctl = (abort.current = new AbortController())
     let url = ''
     wait(true)
-    status(sync ? '正在比较加速度信号…' : '正在检查赛道、圈次和视频覆盖…')
+    status(sync ? '正在匹配视频与日志…' : '正在检查赛道、圈次和视频覆盖…')
     try {
       if (sync && video && log) {
         const raw = await parseTelemetryFile(log)
         const a = await autoSync(video, raw.samples, undefined, ctl.signal)
+        if (ctl.signal.aborted) return
+        if (a && 'saved' in a) {
+          change({...params,videoShift:a.lagSeconds})
+          status('已恢复 RaceHUD 时间偏移')
+          return
+        }
         if (!a || a.score < 0.3 || a.confidence < 0.1)
           throw Error('对齐置信度不足，请手动填写偏移')
         change({ ...params, videoShift: +a.lagSeconds.toFixed(3) })
@@ -92,19 +98,23 @@ export function Drivers({
       else {
         let samples: Sample[]
         let relativeTime = false
+        let lead = 0
         if (log) {
           const raw = await parseTelemetryFile(log)
           samples = raw.samples
           relativeTime = !!raw.meta.relativeTime
         } else if (video) {
-          const vt = await extractVideoTelemetry(video)
-          if (!vt?.hasGps || !vt.samples?.length)
+          const vt = await readVideoGps(video)
+          if (!vt?.samples.length)
             throw Error('视频没有可用的内嵌 GPS，请选择 DLAP 或 VBO')
           samples = vt.samples
+          relativeTime = !!vt.meta.relativeTime
+          lead = (vt.meta.startTime - (vt.meta.videoOrigin ?? vt.meta.startTime)) / 1000
         } else throw Error('请选择日志或带 GPS 的视频')
         if (video) url = URL.createObjectURL(video)
         d = {
           ...params,
+          videoShift: params.videoShift + lead,
           id,
           name: label,
           relativeTime,
@@ -192,7 +202,7 @@ export function Drivers({
                 />
               </label>
               <small>
-                可只选日志或 GoPro 视频。DJI
+                可单独导入日志或带 GPS 的 GoPro、RaceHUD 视频。无定位的
                 视频请配对外置日志。所有文件仅在本机读取。
               </small>
             </div>

@@ -3,6 +3,18 @@ import type { Smoothing } from './path'
 import { kits, type Model } from './showroom'
 import { useState, useEffect } from 'react'
 
+const paints = [
+  '#134984 #ffbf14',
+  '#fbfaf3 #07994c #ef3340',
+  '#202447 #fff #ee4986',
+  '#2458ea #fff633',
+  '#121417 #f9301d #ffc21f',
+  '#ef3022 #fff #161518',
+  '#fbfbf4 #0e3fbc #ff4014',
+  '#ed2917 #17151d #fed634',
+  '#78b6de #ff7400 #151619',
+  '#171932 #197dff #fff',
+]
 const styles = ['单线', '双轨', '虚线'] as const
 const effects = ['细线', '渐隐', '霓虹', '实色'] as const
 const karts = ['娱乐车', '竞技车'] as const
@@ -157,28 +169,15 @@ export function Appearance({
             }
           >
             {k === 'kart' && (
-              <svg viewBox="0 0 96 46" width="84" height="40" aria-hidden>
-                <g fill="none" stroke="#8493a0" strokeWidth="3">
-                  {label === '娱乐车' ? (
-                    <rect x="7" y="5" width="82" height="36" rx="14" />
-                  ) : (
-                    <path d="M23 10V36M72 10V36M24 23H73" />
-                  )}
-                </g>
-                {[20, 66].map((x) => (
-                  <g key={x} fill="#0b1017" stroke="#637080">
-                    <rect x={x} y="6" width="13" height="9" rx="2" />
-                    <rect x={x} y="31" width="13" height="9" rx="2" />
-                  </g>
-                ))}
-                <g fill={label === '娱乐车' ? '#ff823b' : '#36d7cf'}>
-                  <path d="M13 13H19L37 19H65V27H37L19 33H13Z" />
-                  <rect x="37" y="7" width="25" height="7" rx="3" />
-                  <rect x="37" y="32" width="25" height="7" rx="3" />
-                </g>
-                <circle cx="50" cy="23" r="7" fill="white" />
-                <path d="M46 19V27" stroke="#253044" strokeWidth="4" />
-              </svg>
+              <img
+                className="kart-preview"
+                alt=""
+                src={
+                  label === '娱乐车'
+                    ? new URL('./rental.png', import.meta.url).href
+                    : new URL('./race.png', import.meta.url).href
+                }
+              />
             )}
             {label}
           </button>
@@ -258,6 +257,11 @@ export function Appearance({
                   aria-pressed={(v.kit ?? 3) === i}
                   onClick={() => update({ kit: i })}
                 >
+                  <span className="kit-colors">
+                    {paints[i].split(' ').map((c) => (
+                      <i key={c} style={{ background: c }} />
+                    ))}
+                  </span>
                   {kits[i]}
                 </button>
               ))}
@@ -331,6 +335,56 @@ export function Appearance({
         </button>
       </div>
       <fieldset disabled={!v.enabled}>
+        <svg
+          className="trail-demo"
+          viewBox="0 0 260 62"
+          aria-label="尾迹样式预览"
+        >
+          <defs>
+            <linearGradient id="trail-fade">
+              <stop stopColor={v.color} stopOpacity="0" />
+              <stop offset="1" stopColor={v.color} />
+            </linearGradient>
+          </defs>
+          <g fill="none" strokeLinecap="round">
+            <path
+              d="M0 43H68C124 43 111 18 167 18H260"
+              stroke="#414149"
+              strokeWidth="32"
+            />
+            <path
+              d="M0 43H68C124 43 111 18 167 18H260"
+              stroke="#24242a"
+              strokeWidth="29"
+            />
+            <g opacity={v.opacity / 100}>
+              {(v.style === '双轨' ? [-4, 4] : [0]).map((d) => (
+                <path
+                  key={d}
+                  transform={'translate(0 ' + d + ')'}
+                  d="M0 43H68C124 43 111 18 167 18H222"
+                  stroke={v.effect === '渐隐' ? 'url(#trail-fade)' : v.color}
+                  strokeDasharray={v.style === '虚线' ? '8 7' : undefined}
+                  strokeWidth={v.effect === '细线' ? v.pixels : v.width * 5}
+                  style={{
+                    filter:
+                      v.effect === '霓虹'
+                        ? 'drop-shadow(0 0 4px ' + v.color + ')'
+                        : undefined,
+                  }}
+                />
+              ))}
+            </g>
+            <circle
+              cx="222"
+              cy="18"
+              r="5"
+              stroke="white"
+              strokeWidth="2"
+              fill={v.color}
+            />
+          </g>
+        </svg>
         {options('style', styles)}
         {options('effect', effects)}
         <div className="ml-swatches">

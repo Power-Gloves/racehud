@@ -9,11 +9,15 @@ async function run() {
   if (!globalThis.crypto) Object.defineProperty(globalThis, 'crypto', { value: webcrypto })
   for (const scenario of ['success', 'cancel', 'failure']) {
     let bytes = 0, closed = false, aborted = false
+    let eof = 0
+    const writes: number[] = []
     const handle = {
       createWritable: async () => ({
-        write: async (chunk: { data: Uint8Array }) => {
+        write: async (chunk: { position: number; data: Uint8Array }) => {
           if (scenario === 'failure') throw new Error('模拟磁盘写入失败')
           bytes += chunk.data.byteLength
+          writes.push(chunk.position)
+          eof = Math.max(eof, chunk.position + chunk.data.byteLength)
         },
         close: async () => { closed = true },
         abort: async () => { aborted = true },
@@ -35,7 +39,15 @@ async function run() {
       assert.ok(bytes > 4 * 1024 * 1024, '编码过程中应已分批写出，不能等结束才积累输出')
       assert.equal(closed, false, '未成功 finalize 之前不能提交文件')
       if (scenario === 'cancel') { await output.cancel(); await disk.remove(); assert.equal(closed, false); assert.equal(aborted, true) }
-      else { await output.finalize(); await disk.finish(); assert.equal(closed, true); assert.ok(bytes > 0) }
+      else {
+        await output.finalize()
+        const mp4End = eof
+        const gps = new Uint8Array(512 * 1024 + 17)
+        await disk.finish(gps)
+        assert.deepEqual(writes.slice(-2), [mp4End, mp4End + 512 * 1024])
+        assert.equal(eof, mp4End + gps.length)
+        assert.equal(closed, true)
+      }
     } catch (error) {
       failed = true
       await output.cancel().catch(() => {})

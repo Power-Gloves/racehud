@@ -19,6 +19,8 @@ import { prepareReplay } from './replay'
 import './studio.css'
 
 type Props = {
+  onLog?: (file: File) => Promise<void>
+  logError?: string | null
   samples?: Sample[]
   videoDuration?: number
   relativeTime?: boolean
@@ -129,6 +131,8 @@ function Graph({
 }
 
 export default function Studio({
+  onLog,
+  logError,
   samples,
   laps,
   url,
@@ -240,9 +244,25 @@ export default function Studio({
           )
         : samples?.length
           ? identify(samples, allowed)
-          : allowed[0],
-    [item, samples, allowed, preferred],
+          : local
+            ? catalog[0]
+            : preferred,
+    [item, samples, allowed, preferred, local],
   )
+  const picking = !local && !samples?.length && !preferred
+  useEffect(() => {
+    if (picking) open(false)
+  }, [picking])
+  const [reading, setReading] = useState(false)
+  async function importLog(file: File) {
+    if (!onLog || reading) return
+    setReading(true)
+    try {
+      await onLog(file)
+    } finally {
+      setReading(false)
+    }
+  }
   useEffect(() => {
     if (!library) return
     const esc = (e: KeyboardEvent) => {
@@ -386,6 +406,45 @@ export default function Studio({
     setRate(n)
     if (video.current) video.current.playbackRate = n
   }
+  const chooser = (
+    <Library
+      list={list}
+      active={layout}
+      best={items.find(i=>i.lap.isBest)?.lap.lapTime}
+      layouts={layouts}
+      picking={picking}
+      hasGps={!!samples?.length || !!demo}
+      onLog={picking && onLog ? importLog : undefined}
+      reading={reading}
+      error={logError}
+      change={(entries, sel) => {
+        setList(entries)
+        prefer(sel)
+        setSettingsOpen(false)
+        setFocus(false)
+        choose(undefined)
+      }}
+      close={picking ? onClose : () => open(false)}
+    />
+  )
+  if (picking)
+    return (
+      <section
+        className="ml-studio"
+        onDragEnter={(e) => e.stopPropagation()}
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          const file = Array.from(e.dataTransfer.files).find((f) =>
+            /\.(dlap|vbo)$/i.test(f.name),
+          )
+          if (file) void importLog(file)
+        }}
+      >
+        {chooser}
+      </section>
+    )
   if (dual && item && layout)
     return (
       <Duel
@@ -425,7 +484,17 @@ export default function Studio({
             <Icon name="back" />
           </button>
           <h1>{layout?.track.name ?? '未匹配赛道'}</h1>
-          <small>{layout ? '赛道复盘' : src ? '仅视频与遥测' : '仅遥测'}</small>
+          <small>
+            {layout
+              ? item
+                ? '赛道复盘'
+                : '场地预览'
+              : preferred
+                ? '所选赛道与 GPS 不匹配'
+                : src
+                  ? '仅视频与遥测'
+                  : '仅遥测'}
+          </small>
         </div>
         <div className="ml-layout">
           <button
@@ -492,18 +561,7 @@ export default function Studio({
           </button>
         </div>
       </header>
-      {library && (
-        <Library
-          list={list}
-          active={layout}
-          layouts={layouts}
-          change={(l, sel) => {
-            setList(l)
-            prefer(sel)
-          }}
-          close={() => open(false)}
-        />
-      )}
+      {library && chooser}
       <main
         data-empty={!item}
         className={
@@ -536,6 +594,9 @@ export default function Studio({
                     } else setMode(m)
                   }}
                 >
+                  <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" strokeLinejoin="round" fill="none" strokeWidth="1.8" aria-hidden="true">
+                    <path d={m==='全景'?'M2 9L12 4L22 9L12 14ZM2 14L12 19L22 14':m==='俯视'?'M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15M7 12H17M12 7V17':'M4 18L7 8H17L20 18ZM6 12H18M7 15H10M14 15H17M3 5H21'}/>
+                  </svg>
                   {m}
                 </button>
               ))}
@@ -674,6 +735,25 @@ export default function Studio({
                 </div>
               </div>
             </>
+          ) : onLog && !local ? (
+            <div className="rh-gps">
+              <strong>{layout?.track.name}</strong>
+              <small>选择这个场地的日志开始复盘</small>
+              <label className="track-upload">
+                {reading ? '读取中…' : '导入 GPS 日志'}
+                <input
+                  type="file"
+                  accept=".dlap,.vbo"
+                  disabled={reading}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0]
+                    if (file) void importLog(file)
+                    e.target.value = ''
+                  }}
+                />
+              </label>
+              {logError && <small role="alert">{logError}</small>}
+            </div>
           ) : (
             <p>
               {local

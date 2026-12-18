@@ -3,7 +3,11 @@ import { LapInfo, Sample } from '../types'
 import { lapClock, hasFinish } from '../telemetry/session'
 import { measureLapDistance } from '../telemetry/lapDistance'
 
+import type { Filmstrip } from './filmstrip'
+import { interpolateSampleAt } from '../telemetry/laps'
+
 interface Props {
+  strip: Filmstrip
   outputRange?: { startSec: number; endSec: number }
   /** GPS 数据起始绝对时间戳 ms（用于换算 sample，不直接决定 GPS 条在时间轴上的位置）*/
   dataStartT: number
@@ -84,7 +88,7 @@ export default function Timeline({
   videoOffsetMs, onVideoOffsetChange,
   videoDuration,
   playheadT, onPlayheadChange,
-  currentSample, videoName,
+  currentSample, videoName, strip,
   locked, onToggleLock,
   laps, onJumpToLap,
   onAutoSync, syncing,
@@ -187,11 +191,12 @@ export default function Timeline({
 
   // 速度缩略图（在 GPS 条内部画速度曲线）
   const speedThumbnail = useMemo(
-    () => buildSpeedThumbnail(samples, 800),
-    [samples]
+    () => buildSpeedThumbnail(samples, Math.min(12000,Math.max(800,Math.ceil(dataDuration*pxPerMs/5)))),
+    [samples,dataDuration,pxPerMs]
   )
 
   // 渲染坐标
+  const [hover,setHover]=useState<number|null>(null)
   const playheadX = containerW / 2
   const dataLeft = tToX(dataOffsetMs)
   const dataRight = tToX(dataOffsetMs + dataDuration)
@@ -212,6 +217,26 @@ export default function Timeline({
     meters: measureLapDistance(samples, lap.startT, lap.endT)?.meters,
     complete: hasFinish(laps, lap, samples[0]?.t),
   }])), [laps, samples])
+  // Anchor thumbnails to media time, not to the moving playhead.
+  const step = viewSpan / 1000 / Math.max(1,Math.min(28,Math.floor(containerW/84)))
+  const startCell = Math.max(0,Math.floor((visibleStart-videoOffsetMs)/1000/step))
+  const cells = useMemo(()=>Array.from({length:Math.min(30,Math.ceil(containerW/(step*1000*pxPerMs))+2)},(_,i)=>Number(((startCell+i)*step).toFixed(3))).filter(t=>t<videoDuration),[startCell,step,videoDuration,containerW,pxPerMs])
+  useEffect(()=>{
+    const timer=setTimeout(()=>strip.request(cells),100)
+    return ()=>clearTimeout(timer)
+  },[cells,strip.request])
+  useEffect(()=>()=>strip.request([]),[strip.request])
+  const inspect = hover==null ? null : visibleStart+hover/pxPerMs
+  const gps = inspect==null ? null : dataStartT+inspect-dataOffsetMs
+  const reading = gps!=null && gps>=dataStartT && gps<=dataEndT ? interpolateSampleAt(samples,gps) : null
+  const sec = inspect==null ? -1 : (inspect-videoOffsetMs)/1000
+  const hoverTime = sec>=0 && sec<videoDuration ? Math.floor(sec*10)/10 : null
+  useEffect(()=>{
+    if (hoverTime==null || drag) return
+    const timer=setTimeout(()=>strip.request([hoverTime,...cells]),180)
+    return ()=>clearTimeout(timer)
+  },[hoverTime,drag,cells,strip.request])
+  const still = hoverTime==null ? undefined : strip.frames.get(hoverTime) ?? strip.frames.get(Number((Math.floor(sec/step)*step).toFixed(3)))
   const offsetSec = (videoOffsetMs - dataOffsetMs) / 1000
 
   return (
@@ -220,7 +245,7 @@ export default function Timeline({
       <div className="flex items-center justify-between px-3 py-2 bg-[#222] border-b border-[#303030]">
         <div className="flex items-center gap-4 text-xs">
           <span className="text-slate-400">视频轨偏移</span>
-          <span className="font-mono text-orange-300" title="视频条相对 GPS 条的偏移（解锁时拖动可调）">
+          <span className="font-mono text-blue-300" title="视频条相对 GPS 条的偏移（解锁时拖动可调）">
             {offsetSec >= 0 ? '+' : ''}{offsetSec.toFixed(2)} s
           </span>
           <span className="text-slate-400 ml-4">当前</span>
@@ -229,7 +254,7 @@ export default function Timeline({
               圈内已行驶 {currentDistance.travelledMeters.toFixed(1)} 米
             </span>
           )}
-          <span className="font-mono text-cyan-300" title="GPS 实际时刻">
+          <span className="font-mono text-blue-300" title="GPS 实际时刻">
             {formatAbs(dataStartT + (playheadT - dataOffsetMs))}
           </span>
           {currentSample && (
@@ -247,8 +272,8 @@ export default function Timeline({
             <button
               onClick={onAutoSync}
               disabled={syncing}
-              className="px-2.5 py-1 rounded flex items-center gap-1.5 bg-cyan-600 text-white hover:bg-cyan-500 disabled:opacity-50 disabled:cursor-wait transition"
-              title="智能对齐：用视频内嵌加速度与 GPS 数据自动匹配时间"
+              className="px-2.5 py-1 rounded flex items-center gap-1.5 bg-primary text-white hover:brightness-110 disabled:opacity-50 disabled:cursor-wait transition"
+              title="恢复 RaceHUD 保存的时间偏移，或用原片加速度匹配 GPS 日志"
             >
               <SyncIcon spinning={syncing} /> {syncing ? '对齐中…' : '智能对齐'}
             </button>
@@ -277,6 +302,8 @@ export default function Timeline({
       {/* 时间轴主体 */}
       <div
         ref={containerRef}
+        onMouseMove={e=>setHover(e.clientX-e.currentTarget.getBoundingClientRect().left)}
+        onMouseLeave={()=>setHover(null)}
         className="relative select-none flex-1 min-h-[140px]"
       >
         {containerW > 0 && (
@@ -305,7 +332,7 @@ export default function Timeline({
                 <div
                   key={tick.t}
                   className="absolute top-0 h-full"
-                  style={{ left: tToX(tick.t + dataOffsetMs) }}
+                  style={{ left: tToX(tick.t + dataOffsetMs),visibility:Math.abs(tToX(tick.t+dataOffsetMs)-playheadX)<60?'hidden':'visible' }}
                 >
                   <div className="absolute top-3 h-2 w-px bg-slate-500" />
                   <span className="absolute top-0.5 left-1 text-[10px] text-slate-400 font-mono whitespace-nowrap">
@@ -321,12 +348,17 @@ export default function Timeline({
               label="GPS"
               left={dataLeft}
               right={dataRight}
-              color="bg-orange-500/15"
-              border="border-orange-500/40"
-              labelColor="text-orange-300"
+              color="bg-emerald-500/10"
+              border="border-emerald-400/40"
+              labelColor="text-emerald-200"
               dragging={drag?.target === 'data'}
               onMouseDown={(e) => startDrag(e, 'data')}
             >
+              {laps.map(l=>{
+                const x=(l.startT-dataStartT)*pxPerMs
+                if(l.lapNum<1 || x+dataLeft>containerW || x+dataLeft+(l.endT-l.startT)*pxPerMs<0)return null
+                return <div key={l.lapNum} className="lap-band" data-best={l.isBest} style={{left:x,width:(l.endT-l.startT)*pxPerMs,backgroundColor:l.isBest?'#b744ff36':l.lapNum%2?'#ffffff09':'transparent'}}/>
+              })}
               <SpeedThumbnail points={speedThumbnail} widthPx={dataDuration * pxPerMs} />
             </Track>
 
@@ -335,35 +367,44 @@ export default function Timeline({
               <>
                 <Track
                   y={88}
-                  label={videoName ? `🎬 ${truncate(videoName, 30)}` : '视频'}
+                  label={videoName ? `视频 · ${truncate(videoName, 30)}` : '视频'}
                   left={videoLeft}
                   right={videoRight}
-                  color={locked ? 'bg-cyan-500/15' : 'bg-cyan-500/30'}
-                  border={locked ? 'border-cyan-500/40' : 'border-cyan-400'}
-                  labelColor="text-cyan-300"
+                  color={locked ? 'bg-blue-400/15' : 'bg-blue-400/30'}
+                  border={locked ? 'border-blue-400/40' : 'border-cyan-400'}
+                  labelColor="text-blue-100"
                   dragging={drag?.target === 'video'}
                   onMouseDown={(e) => startDrag(e, 'video')}
-                />
+                >
+                  {cells.map(t=>strip.frames.get(t) && <img key={t} className="film-cell" alt="" draggable={false} src={strip.frames.get(t)} style={{left:t*1000*pxPerMs,width:step*1000*pxPerMs+1}} />)}
+                </Track>
                 
                 {outputRange && exportRangeSelection?.mode !== 'full' && (
-                  <div className="absolute pointer-events-none border-2 border-orange-400 bg-orange-500/20 rounded"
+                  <div className="absolute pointer-events-none border-2 border-blue-300 bg-blue-500/20 rounded"
                     style={{ top: 86, left: tToX(videoOffsetMs + outputRange.startSec * 1000),
                       width: (outputRange.endSec - outputRange.startSec) * 1000 * pxPerMs, height: 46 }} />
                 )}
               </>
             )}
 
+            {hover!=null && !drag && inspect!=null && (reading || still) &&
+              <div className="inspect-time" style={{left:Math.max(0,Math.min(hover+160>containerW?hover-156:hover+10,containerW-148))}}>
+                {still && <img src={still} alt="当前时间段缩略图"/>}
+                <strong>{lapClock(sec>=0 && sec<videoDuration ? sec : (inspect-dataOffsetMs)/1000)}</strong>
+                {reading && <span>{reading.lapNum ? '第 '+reading.lapNum+' 圈 · ':''}{reading.speed.toFixed(1)} km/h</span>}
+              </div>}
+            <span className="head-time" style={{left:playheadX}}>{lapClock(videoDuration ? (playheadT-videoOffsetMs)/1000 : (playheadT-dataOffsetMs)/1000)}</span>
             {/* 中央 Playhead — 永远固定在屏幕中央 */}
             <div
               className="absolute top-0 bottom-0 pointer-events-none"
               style={{ left: playheadX - 1, width: 2 }}
             >
-              <div className="absolute inset-0 bg-cyan-300/90" />
+              <div className="absolute inset-0 bg-white/90" />
             </div>
             {/* Playhead 顶部高亮块（在标尺位置） */}
             <div
-              className="absolute pointer-events-none rounded-sm bg-cyan-400 shadow-[0_0_12px_rgba(34,211,238,0.6)]"
-              style={{ left: playheadX - 14, top: 4, width: 28, height: 18 }}
+              className="absolute pointer-events-none bg-white"
+              style={{ left: playheadX - 6, top: 0, width: 12, height: 12, clipPath: 'polygon(0 0,100% 0,100% 50%,50% 100%,0 50%)' }}
             />
           </>
         )}
@@ -378,14 +419,14 @@ export default function Timeline({
           exportMode={exportRangeSelection?.mode ?? 'full'}
           distances={lapDistances}
           selectedLapNum={exportRangeSelection?.selectedLapNum}
-          onSelectLapForExport={(lapNum) => {
+          onSelectLapForExport={videoDuration > 0 ? (lapNum) => {
             if (onExportRangeChange) {
               onExportRangeChange({
                 mode: lapNum == null ? 'full' : 'lap',
                 selectedLapNum: lapNum,
               })
             }
-          }}
+          } : undefined}
         />
       )}
     </div>
@@ -417,7 +458,8 @@ function Track({ y, label, left, right, color, border, labelColor, dragging, onM
       style={{ top: y, left, width }}
       onMouseDown={onMouseDown}
     >
-      <span className={`absolute left-2 top-1 text-[10px] font-semibold ${labelColor} pointer-events-none uppercase tracking-wider`}>
+      <span style={{ left: Math.max(0, -left) + 8 }}
+        className={`absolute z-[1] top-1 rounded bg-black/70 px-1.5 py-0.5 text-[11px] font-semibold ${labelColor} pointer-events-none whitespace-nowrap`}>
         {label}
       </span>
       {children}
@@ -442,7 +484,9 @@ const SpeedThumbnail = memo(function SpeedThumbnail({ points, widthPx }: {
   }).join(' ')
   return (
     <svg className="absolute inset-0 w-full h-full pointer-events-none">
-      <path d={path} fill="none" stroke="#fb923c" strokeWidth={1.2} opacity={0.85} />
+      <defs><linearGradient id="speed-wash" x2="0" y2="1"><stop stopColor="#46dfbd" stopOpacity=".48"/><stop offset="1" stopColor="#46dfbd" stopOpacity=".03"/></linearGradient></defs>
+      <path d={path+' L'+widthPx+',46 L0,46Z'} fill="url(#speed-wash)"/>
+      <path d={path} fill="none" stroke="#54e9c1" strokeWidth={1.2} opacity={0.85} />
     </svg>
   )
 })
@@ -466,7 +510,7 @@ function LapChips({ laps, activeLapNum, onJumpToLap, exportMode, selectedLapNum,
         onClick={() => onJumpToLap(null)}
         className={`shrink-0 flex flex-col items-center justify-center min-w-[80px] px-3 py-1.5 rounded text-xs font-bold transition ${
           activeLapNum === null || activeLapNum === 0
-            ? 'bg-blue-600 text-white'
+            ? 'bg-primary text-white'
             : 'bg-[#2A2A2A] text-slate-300 hover:bg-[#333]'
         }`}
       >
@@ -482,58 +526,40 @@ function LapChips({ laps, activeLapNum, onJumpToLap, exportMode, selectedLapNum,
         const isSelectedForExport = exportMode === 'lap' && selectedLapNum === lap.lapNum
         const delta = distances.get(lap.lapNum)?.complete && bestLap && !lap.isBest ? lap.lapTime - bestLap.lapTime : 0
         return (
-          <div key={lap.lapNum} className="lap-choice"><button
+          <div key={lap.lapNum} className="lap-choice" data-best={lap.isBest}><button aria-current={isActive}
             onClick={() => onJumpToLap(lap)}
             onContextMenu={(e) => {
               // 右键选择/取消选择该圈用于导出
+              if (!onSelectLapForExport) return
               e.preventDefault()
-              if (onSelectLapForExport) {
-                // 如果已选中，则取消选中；否则选中
-                if (isSelectedForExport) {
-                  onSelectLapForExport(undefined) // 取消选中
-                } else {
-                  onSelectLapForExport(lap.lapNum)
-                }
-              }
+              onSelectLapForExport(isSelectedForExport ? undefined : lap.lapNum)
             }}
             className={`shrink-0 relative flex flex-col items-center justify-center min-w-[72px] px-3 py-1.5 rounded text-xs transition leading-tight ${
-              isSelectedForExport
-                ? 'bg-orange-500 text-white ring-2 ring-orange-400'
-                : isActive
-                  ? 'bg-blue-600 text-white'
-                  : lap.isBest
-                    ? 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 border border-emerald-500/40'
-                    : 'bg-[#2A2A2A] text-slate-300 hover:bg-[#333]'
+              isActive ? 'text-white' : 'text-slate-300'
             }`}
-            title={`第 ${lap.lapNum} 圈 · ${formatLap(lap.lapTime)}${lap.isBest ? ' · 最佳' : ''}${isSelectedForExport ? ' · 导出选中 (再次右键取消)' : ''}\n左键跳转 / 右键${isSelectedForExport ? '取消' : '选择'}导出`}
+            title={`第 ${lap.lapNum} 圈 · ${formatLap(lap.lapTime)}${lap.isBest ? ' · 最佳' : ''}\n点击跳转${onSelectLapForExport ? (isSelectedForExport ? ' / 右键取消导出' : ' / 右键选择导出') : ''}`}
           >
-            {/* 导出选中标记 */}
-            {isSelectedForExport && (
-              <span className="absolute -top-2 -right-1 text-[8px] font-bold px-1.5 py-0.5 rounded-full bg-orange-600 text-white">
-                EXPORT
-              </span>
-            )}
             {/* 顶部 delta 徽章 */}
-            {!isSelectedForExport && lap.isBest && (
-              <span className="absolute -top-2 left-1/2 -translate-x-1/2 text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-500 text-white">
+            {lap.isBest && (
+              <span className="absolute -top-2 left-1/2 -translate-x-1/2 text-[9px] font-bold px-1.5 py-0.5 rounded-full lap-best">
                 BEST
               </span>
             )}
-            {!isSelectedForExport && !lap.isBest && delta > 0 && (
-              <span className="absolute -top-2 left-1/2 -translate-x-1/2 text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-rose-500 text-white">
+            {!lap.isBest && delta > 0 && (
+              <span className="absolute -top-2 left-1/2 -translate-x-1/2 text-[9px] font-bold px-1.5 py-0.5 rounded-full lap-delta">
                 +{delta.toFixed(2)}
               </span>
             )}
-            <span className="font-bold text-sm">Lap{lap.lapNum}</span>
+            <span className="font-bold text-sm">第 {lap.lapNum} 圈</span>
             <span className="font-mono text-[10px] opacity-80 mt-0.5">{formatLap(lap.lapTime)}</span>
             <span className="font-mono text-[10px] text-emerald-200 mt-1" title="GPS 行车线长度估算，受驾驶走线与定位精度影响；记录段不代表完整一圈">
               {distances.get(lap.lapNum)?.meters == null ? '距离未知' : `${distances.get(lap.lapNum)?.complete ? '约' : '已记录'} ${distances.get(lap.lapNum)!.meters!.toFixed(1)} 米`}
             </span>
           </button>
-          <button className="pick-lap" aria-pressed={isSelectedForExport} title={'选择第 ' + lap.lapNum + ' 圈导出'}
+          {onSelectLapForExport && <button className="pick-lap" aria-pressed={isSelectedForExport} title={'选择第 ' + lap.lapNum + ' 圈导出'}
             onClick={() => onSelectLapForExport?.(isSelectedForExport ? undefined : lap.lapNum)}>
-            {isSelectedForExport ? '取消' : '导出'}
-          </button></div>
+            {isSelectedForExport ? '已选' : '导出'}
+          </button>}</div>
         )
       })}
     </div>

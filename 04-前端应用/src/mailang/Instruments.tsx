@@ -3,6 +3,8 @@ import type { Track } from '../tracks/coordinates'
 import type { Sample } from '../types'
 
 const icons = {
+  folder: 'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M3 10h18',
+  compare: 'M3 5h7v14H3z M14 5h7v14h-7z',
   back: 'M15 5l-7 7 7 7',
   map: 'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z M9 3v15m6-12v15',
   camera: 'M4 6h10q2 0 2 2v8q0 2-2 2H4q-2 0-2-2V8q0-2 2-2Z M16 10l6-3v10l-6-3',
