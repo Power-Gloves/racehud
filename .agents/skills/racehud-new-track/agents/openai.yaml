@@ -1,4 +1,4 @@
 interface:
   display_name: "RaceHUD 新建赛道"
-  short_description: "检查俯拍图、GPS 和视频，列出新建卡丁车赛道需要补充的素材"
+  short_description: "盘点赛道素材，用实拍航拍图、车载视频与多圈 GPS 核对路宽、路肩和走线"
   default_prompt: "请用 $racehud-new-track 检查新赛道素材，告诉我还需要提供哪些文件和数据。"

@@ -110,19 +110,30 @@
 .duel .duel-options {
   z-index: 5;
 }
-.duel-options select {
-  margin: 6px 6px 0 0;
-  max-width: 65%;
+.duel-settings-head {
+  position: sticky;
+  top: -15px;
+  z-index: 1;
+  margin: -15px -17px 10px;
+  padding: 15px 17px 10px;
+  background: #303033;
 }
-.duel-options input[type='color'] {
-  appearance: auto;
-  width: 35px;
-  height: 24px;
-  background: transparent;
+.duel-settings-head .ml-options {
+  margin-top: 10px;
 }
-.duel-options label {
-  display: flex;
-  align-items: center;
+.ml-studio .duel-settings-head .ml-options button[aria-pressed="true"] {
+  background: #48484c;
+}
+.duel-settings-head .ml-options button::before {
+  content: '';
+  background: var(--car-color);
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+}
+.duel-shared {
+  border-top: 1px solid #ffffff14;
+  margin-top: 14px;
 }
 .duel-plot {
   margin: 0 16px 10px;
@@ -204,14 +215,6 @@
     grid-template-columns: 1fr 1fr;
     grid-template-rows: 240px;
   }
-  .duel .ml-bar h1,
-  .duel .ml-bar small {
-    display: none;
-  }
-  .duel .ml-bar {
-    display: flex;
-    justify-content: space-between;
-  }
   .duel-feed nav,
   .duel-feed footer {
     padding: 0 6px;
@@ -235,11 +238,6 @@
   .duel-plot footer span:nth-child(even) {
     display: none;
   }
-  .duel .ml-bar {
-    flex-wrap: wrap;
-    height: auto;
-    padding: 8px;
-  }
   .duel-gap {
     bottom: 42px;
   }
@@ -257,4 +255,16 @@
   color: white;
   padding: 5px 10px;
   border-radius: 6px;
+}
+
+.duel .ml-track .duel-swap {
+  justify-self: end;
+  background: #151517da;
+  padding: 0 10px;
+}
+@media (max-width: 850px) {
+  .duel .ml-track nav { flex-wrap: wrap; }
+}
+@media (max-width: 1150px) {
+  .duel .ml-log nav { gap: 6px; flex-wrap: wrap; }
 }

@@ -1,9 +1,12 @@
+import { ModeHeader } from './components/ModeHeader'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useFilmstrip } from './components/filmstrip'
 import { selectMedia } from './telemetry/media'
 import type { VideoFile, Sample } from './types'
 import { Icon } from './mailang/Instruments'
 import { StageActivity } from './components/StageActivity'
+import TrackLoading from './components/TrackLoading'
+import { usePageTransition } from './components/PageTransition'
 import PreviewStage from './components/PreviewStage'
 import Timeline from './components/Timeline'
 import LibraryPanel from './components/LibraryPanel'
@@ -27,6 +30,7 @@ import { getComparableLaps } from './telemetry/lapCompare'
 const VERSION = 'v3.1.0'
 
 export default function App() {
+  const navigate = usePageTransition()
   const { data, finishLine, crossings, fileLine, autoLapPos, loadData, updateGate, unloadData } = useTelemetry()
   const [error, setError] = useState<string | null>(null)
   const [video, setVideo] = useState<VideoFile | null>(null)
@@ -74,13 +78,23 @@ export default function App() {
   const [showChangelog, setShowChangelog] = useState(false)
   const [studio, setStudio] = useState(() => ['#mailang-local', '#tracks'].includes(location.hash))
   const [entryTime, setEntryTime] = useState<number>()
-  function openStudio() {
+  const [compareOnEntry, setCompareOnEntry] = useState(false)
+  const workspace = useRef<HTMLDivElement>(null)
+  function openStudio(compare = false) {
+    setCompareOnEntry(compare)
     const player = videoRef.current
     player?.pause()
     setEntryTime(video && player ? player.currentTime : undefined)
-    setStudio(true)
+    navigate(compare ? 'compare' : 'track', () => {
+      setShowLapCompare(false)
+      setStudio(true)
+    })
   }
   const [showLapCompare, setShowLapCompare] = useState(false)
+
+  useEffect(() => {
+    workspace.current?.toggleAttribute('inert', studio || showLapCompare)
+  }, [studio, showLapCompare])
 
   const strip = useFilmstrip(video?.file, exporting || syncing || loading || studio || showLapCompare)
   async function handleExport() {
@@ -279,6 +293,9 @@ export default function App() {
   const comparableLaps = useMemo(() => data && videoMeta
     ? getComparableLaps(data.samples, baseLaps, videoMeta.duration, data.meta.startTime, dataOffsetMs, videoOffsetMs)
     : [], [data, baseLaps, videoMeta, dataOffsetMs, videoOffsetMs])
+  const busy = exporting || loading || syncing
+  const videoCompare = !!video && comparableLaps.length >= 2
+  const gpsCompare = !video && !!data && baseLaps.some((lap, i) => lap.lapNum > 0 && i < baseLaps.length - 1)
   const startLights = useMemo(() => data && videoMeta ? createStartLightsCue({
     enabled: settings.startLights ?? true,
     mode: settings.exportMode,
@@ -403,23 +420,22 @@ export default function App() {
       onDragLeave={(e) => { e.preventDefault(); setDragHover(false) }}
       onDrop={handleDrop}
     >
-      <div className="workspace">
+      <div className="workspace" ref={workspace}>
         <section className="work-shell">
-          <header className="work-top">
-            <h1>RACE<span>HUD</span></h1>
-            <button title="查看更新说明" className="version" onClick={() => setShowChangelog(true)}>{VERSION}</button>
-            <nav aria-label="工作台工具">
+          <ModeHeader
+            active="work"
+            context={<button title="查看更新说明" className="version" onClick={() => setShowChangelog(true)}>{VERSION}</button>}
+            track={busy ? undefined : () => openStudio()}
+            trackTitle={data ? '赛道复盘' : '打开赛道库'}
+            compare={busy || !(videoCompare || gpsCompare) ? undefined : () => {
+              if (gpsCompare) return openStudio(true)
+              videoRef.current?.pause()
+              navigate('compare', () => setShowLapCompare(true))
+            }}
+            compareTitle={videoCompare ? '双圈视频对比' : gpsCompare ? '三维双车对比' : '导入完整圈的 GPS 日志或有两圈 GPS 的视频'}
+          >
             <button disabled={exporting} aria-expanded={libraryVisible} onClick={() => setLibraryVisible(visible => !visible)}><Icon name="folder" />素材管理</button>
-            <button
-              type="button"
-              disabled={exporting || loading || syncing || !video || comparableLaps.length < 2}
-              onClick={() => { videoRef.current?.pause(); setShowLapCompare(true) }}
-              title={comparableLaps.length < 2 ? '需要至少两圈有完整 GPS 和视频覆盖的圈' : '比较两圈视频与行车线'}
-              className="compare-action"
-            ><Icon name="compare" />双圈对比</button>
-            <button disabled={exporting || loading || syncing} onClick={openStudio}><Icon name="map" />{data ? '赛道复盘' : '赛道库'}</button>
-            </nav>
-          </header>
+          </ModeHeader>
           <div className="work-body">
             <div className="work-grid">
               <div className="work-media" hidden={!libraryVisible}>
@@ -452,7 +468,7 @@ export default function App() {
                   onTimeUpdate={setVideoCurrentTime}
                   hasData={!!data}
                   onPick={() => picker.current?.click()}
-                  onReplay={loading || syncing ? undefined : openStudio}
+                  onReplay={loading || syncing ? undefined : () => openStudio()}
                   hudOverlay={hudFrame ? <HudCanvas theme={theme} frame={hudFrame} designWidth={HUD_W} designHeight={HUD_H} /> : null}
                 />
               </div>
@@ -533,9 +549,10 @@ export default function App() {
       </div>
 
       {/* 分析页与拖放 */}
-      {studio && <Suspense fallback={<div className="fixed inset-0 z-50 bg-bg">载入赛道…</div>}>
-        <Studio
+      <Suspense fallback={<TrackLoading />}>
+        {studio && <Studio
           initialVideoSec={entryTime}
+          initialCompare={compareOnEntry}
           useTrackGate={data?.meta.deltaSource === 'gps' && autoLapPos === null && !fileLine}
           relativeTime={data?.meta.relativeTime} videoDuration={videoMeta?.duration}
           samples={data?.samples} laps={comparableLaps} url={video?.url}
@@ -551,9 +568,11 @@ export default function App() {
             }
             setStudio(false)
           }}
-        />
-      </Suspense>}
-      {showLapCompare && video && comparableLaps.length >= 2 && <LapCompare videoUrl={video.url} laps={comparableLaps} unit={settings.unit} onClose={() => setShowLapCompare(false)} />}
+        />}
+      </Suspense>
+      {showLapCompare && video && comparableLaps.length >= 2 && <LapCompare videoUrl={video.url} laps={comparableLaps} unit={settings.unit}
+        onClose={() => navigate('work', () => setShowLapCompare(false))}
+        onTrack={() => openStudio()} />}
       {dragHover && (
         <div className="drop-zone absolute inset-0 bg-blue-500/10 border-4 border-dashed border-blue-400 pointer-events-none flex items-center justify-center z-50">
           <div className="text-2xl text-blue-300 font-bold">放手以导入文件</div>

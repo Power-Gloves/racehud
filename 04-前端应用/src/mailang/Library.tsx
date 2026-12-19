@@ -76,7 +76,7 @@ export function Library({
       >
         <header>
           <h2>赛道库</h2>
-          <button onClick={close}>{picking ? '返回工作台' : '完成'}</button>
+          {!picking && <button onClick={close}>完成</button>}
         </header>
         <div className="rh-chips">
           {onLog && (

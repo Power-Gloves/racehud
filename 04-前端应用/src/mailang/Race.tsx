@@ -1,3 +1,4 @@
+import { ModeHeader } from '../components/ModeHeader'
 import { eventMs } from '../tracks/sessions'
 import { useState, useMemo, useRef, useEffect } from 'react'
 import type { Group } from './Drivers'
@@ -21,12 +22,16 @@ export function Race({
   groups,
   layout,
   look,
+  work,
+  track,
   close,
   manage,
 }: {
   groups: Group[]
   layout: Layout
   look: Look
+  work: () => void
+  track: () => void
   close: () => void
   manage: () => void
 }) {
@@ -115,39 +120,27 @@ export function Race({
   const rows = grid.duration ? grid.rank(time) : []
   return (
     <section className="ml-studio duel" role="dialog" aria-label="比赛回放">
-      <header className="ml-bar">
-        <div>
-          <button onClick={close} aria-label="返回对比">
-            ‹
-          </button>
-          <h1>{layout.track.name}</h1>
-          <small>比赛回放</small>
-        </div>
-        <div className="ml-segments">
-          {['俯视', '全景', '智能'].map((n, i) => (
-            <button
-              key={n}
-              aria-pressed={target === i - 3}
-              onClick={() => focus(i - 3)}
-            >
-              {n}
-            </button>
-          ))}
-        </div>
-        <div>
-          <button
-            onClick={() => {
-              close()
-              manage()
-            }}
-          >
-            车手管理
-          </button>
-        </div>
-      </header>
+      <ModeHeader active="compare" context={<span>{layout.track.name}</span>} work={work} track={track}>
+        <button onClick={() => { close(); manage() }}>车手管理</button>
+        <button onClick={close}>返回对比</button>
+      </ModeHeader>
       <main>
         <section className="ml-track">
           <div className="ml-host" ref={host} />
+          <nav>
+            <b>比赛回放</b>
+            <div className="ml-segments">
+              {['俯视', '全景', '智能'].map((n, i) => (
+                <button
+                  key={n}
+                  aria-pressed={target === i - 3}
+                  onClick={() => focus(i - 3)}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+          </nav>
           {(grid.error || error) && (
             <div className="duel-error">{error || grid.error}</div>
           )}

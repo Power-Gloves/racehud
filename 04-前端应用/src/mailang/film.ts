@@ -4,13 +4,15 @@ import type { createTrack } from './scene'
 import type { Look } from './Appearance'
 import type { Run } from '../tracks/sessions'
 import { compareAt } from '../tracks/comparison'
-import { interpolateSampleAt } from '../telemetry/laps'
+import { movieCamera } from './movieCamera'
+import { drawTiming } from './movieTiming'
 export type Key = { time: number; pose: number[] }
 export type Shot = {
   start: number
   end: number
   portrait: boolean
   size: number
+  fps: 30 | 60
   style: string
   keys: Key[]
 }
@@ -24,7 +26,7 @@ export async function film(
   signal: AbortSignal,
   update: (progress: number) => void,
 ) {
-  const { portrait, size, style, keys, start, end } = shot
+  const { portrait, size, fps, style, keys, start, end } = shot
   const w = portrait ? size : (size * 16) / 9,
     h = portrait ? (size * 16) / 9 : size
   const canvas = document.createElement('canvas')
@@ -45,15 +47,18 @@ export async function film(
       codec: 'avc',
       bitrate: QUALITY_HIGH,
     })
-    output.addVideoTrack(source, { frameRate: 30 })
+    output.addVideoTrack(source, { frameRate: fps })
     await output.start()
     const duration = end - start,
-      count = Math.ceil(duration * 30 - 1e-7)
-    let view = -100
+      count = Math.ceil(duration * fps - 1e-7)
+    const cam = style === '跟随 A' ? 0 : style === '跟随 B' ? 1
+      : style === '全景' || style === '关键帧' ? 3 : style === '俯视' ? 4 : -1
+    const shotAt = cam === -1 ? movieCamera(pair, distance, w / h, style === '自动运镜') : undefined
+    scene.view(cam === 3 ? '全景' : cam === 4 ? '俯视' : '跟车')
     for (let i = 0; i < count; i++) {
       if (signal.aborted) throw Error('已取消导出')
       if (!capture.valid()) throw Error('三维画面已中断，请降低分辨率重试')
-      const t = start + i / 30
+      const t = start + i / fps
       const { times, delta } = compareAt(
         pair[0].axis,
         pair[1].axis,
@@ -67,23 +72,7 @@ export async function film(
         look: looks[j],
         name: j ? 'B' : 'A',
       }))
-      const cam =
-        style === '自动运镜'
-          ? [-1, 0, 1, 3, -1][Math.floor((t - start) / 5) % 5]
-          : style === '跟随 A'
-            ? 0
-            : style === '跟随 B'
-              ? 1
-              : style === '全景' || style === '关键帧'
-                ? 3
-                : style === '俯视'
-                  ? 4
-                  : -1
-      if (cam !== view) {
-        scene.view(cam === 3 ? '全景' : cam === 4 ? '俯视' : '跟车')
-        view = cam
-      }
-      scene.multi(frames, cam, ghost)
+      scene.multi(frames, cam, ghost, shotAt?.(t))
       if (style === '关键帧') {
         const j = keys.findIndex((k) => k.time >= t)
         const a = keys[j < 0 ? keys.length - 1 : Math.max(0, j - 1)],
@@ -92,43 +81,8 @@ export async function film(
         capture.keyframe(a.pose, b.pose, k * k * (3 - 2 * k))
       }
       ctx.drawImage(capture.canvas, 0, 0, w, h)
-      const pad = size * 0.04
-      ctx.fillStyle = '#0d0e14da'
-      ctx.beginPath()
-      ctx.roundRect(pad, h - pad * 3.55, w - 2 * pad, pad * 2.55, pad * 0.36)
-      ctx.fill()
-      ctx.textBaseline = 'middle'
-      for (const j of [0, 1, 2]) {
-        const x = pad * 1.55 + (j * (w - 3 * pad)) / 3
-        const r = pair[j],
-          speed = r
-            ? interpolateSampleAt(r.item.samples, frames[j].time)?.speed
-            : 0
-        ctx.fillStyle = j === 2 ? '#dbc5ff' : looks[j].color
-        ctx.font = '600 ' + size * 0.023 + 'px system-ui'
-        ctx.fillText(
-          j === 2
-            ? 'Δ B − A  /  ' + t.toFixed(2) + ' s'
-            : frames[j].name +
-                '   ' +
-                r.driver.name +
-                '   L' +
-                r.item.lap.lapNum,
-          x,
-          h - pad * 2.86,
-          w * 0.254,
-        )
-        ctx.fillStyle = '#ffffff'
-        ctx.font = '700 ' + size * 0.036 + 'px system-ui'
-        ctx.fillText(
-          j === 2
-            ? (delta > 0 ? '+' : '') + delta.toFixed(3) + ' s'
-            : (speed ?? 0).toFixed(1) + ' km/h',
-          x,
-          h - pad * 1.8,
-        )
-      }
-      await source.add(i / 30, Math.min(1 / 30, duration - i / 30))
+      drawTiming(ctx, pair, looks, frames, t, delta, times[0] / pair[0].axis.duration)
+      await source.add(i / fps, Math.min(1 / fps, duration - i / fps))
       if (i % 4 === 0) {
         update((i + 1) / count)
         await new Promise((resolve) => setTimeout(resolve, 0))

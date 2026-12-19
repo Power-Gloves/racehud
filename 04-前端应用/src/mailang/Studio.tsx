@@ -1,3 +1,5 @@
+import { ModeHeader } from '../components/ModeHeader'
+import { usePageTransition } from '../components/PageTransition'
 import { Library } from './Library'
 import { stored } from '../tracks/library'
 import type { Layout } from '../tracks/sessions'
@@ -11,7 +13,7 @@ import builtInModels from './karts.json'
 import { Appearance, useLook } from './Appearance'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ComparableLap } from '../telemetry/lapCompare'
-import { getComparableLaps, replayEntry } from '../telemetry/lapCompare'
+import { getComparableLaps, replayEntry, replayTimeline } from '../telemetry/lapCompare'
 import { deriveLaps, interpolateSampleAt } from '../telemetry/laps'
 import { parseDlap } from '../telemetry/dlap'
 import { createTrack, type Mode } from './scene'
@@ -23,6 +25,7 @@ import './studio.css'
 
 type Props = {
   initialVideoSec?: number
+  initialCompare?: boolean
   onLog?: (file: File) => Promise<void>
   logError?: string | null
   samples?: Sample[]
@@ -136,6 +139,7 @@ function Graph({
 
 export default function Studio({
   initialVideoSec,
+  initialCompare,
   onLog,
   logError,
   samples,
@@ -163,7 +167,7 @@ export default function Studio({
       ? layouts.filter(l => isChiyuan(l.track)) : [preferred],
     [preferred, layouts],
   )
-  const [dual, setDual] = useState(false)
+  const [compareFrom, setCompareFrom] = useState<'work' | 'track' | null>(initialCompare ? 'work' : null)
   const [showVideo, setShowVideo] = useState(true)
   const [chart, setChart] = useState(true)
   const [mini, setMini] = useState(true)
@@ -187,8 +191,6 @@ export default function Studio({
       .catch(() => {})
     return () => ctl.abort()
   }, [])
-  const openRef = useRef(settingsOpen)
-  openRef.current = settingsOpen
   const [error, setError] = useState(''),
     [gpuError, setGpuError] = useState(false)
   const [demoRelative, setDemoRelative] = useState(false)
@@ -197,7 +199,7 @@ export default function Studio({
   const [entry] = useState(() => replayEntry(laps, initialVideoSec))
   const [selected, choose] = useState<number | undefined>(entry?.item.lap.lapNum),
     [elapsed, setTime] = useState(entry?.elapsed ?? 0)
-  const previousItem = useRef<ComparableLap>()
+  const [allLaps, setAllLaps] = useState(false)
   const [playing, setPlaying] = useState(false),
     [rate, setRate] = useState(1)
   const local =
@@ -226,7 +228,7 @@ export default function Studio({
         setRawDemo(raw.samples)
         setDemo(items)
         if (new URLSearchParams(location.search).get('duel') === '1')
-          setDual(true)
+          setCompareFrom('track')
       })
       .catch(() => {
         if (!ctl.signal.aborted)
@@ -275,17 +277,41 @@ export default function Studio({
       setReading(false)
     }
   }
+  const canCompare = !!(layout && item?.lap.lapNum)
+  const navigate = usePageTransition()
+  const dual = !!compareFrom && canCompare
+  function toWork() {
+    video.current?.pause()
+    setPlaying(false)
+    const time = video.current?.currentTime ?? (src && item ? item.videoStartSec + elapsed : undefined)
+    navigate('work', () => onClose(time))
+  }
+  function toSingle() {
+    navigate('track', () => setCompareFrom(null))
+  }
   useEffect(() => {
-    if (!library) return
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation()
-        open(false)
-      }
+    if (compareFrom && !canCompare) {
+      setCompareFrom(null)
+      setError('三维对比需要匹配赛道并至少有一个完整圈。')
     }
-    window.addEventListener('keydown', esc, true)
-    return () => window.removeEventListener('keydown', esc, true)
-  }, [library])
+  }, [compareFrom, canCompare])
+  const escapeAction = useRef(toWork)
+  escapeAction.current = () => {
+    if (library) open(false)
+    else if (dual && compareFrom === 'work') toWork()
+    else if (dual) toSingle()
+    else if (settingsOpen) setSettingsOpen(false)
+    else if (focus) setFocus(false)
+    else toWork()
+  }
+  useEffect(() => {
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.repeat && !e.defaultPrevented && !e.isComposing)
+        escapeAction.current()
+    }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [])
   const legacy = layout?.track.id === 'mailang'
   const shift = useMemo(
     () =>
@@ -326,18 +352,9 @@ export default function Studio({
     } catch {
       setGpuError(true)
     }
-    const escape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (dual) setDual(false)
-        else if (openRef.current) setSettingsOpen(false)
-        else onClose(video.current?.currentTime)
-      }
-    }
-    window.addEventListener('keydown', escape)
     return () => {
       engine.current?.dispose()
       engine.current = undefined
-      window.removeEventListener('keydown', escape)
     }
   }, [layout, dual])
   useEffect(() => {
@@ -353,77 +370,96 @@ export default function Studio({
   useEffect(() => {
     if (item && path) engine.current?.frame(item.samples, t, look, path)
   }, [item, t, mode, look, path, dual])
-  function seek(f: number) {
+  const timeline = useMemo(() => replayTimeline(items), [items])
+  const lapIndex = items.indexOf(item)
+  const continuous = allLaps && items.length > 1
+  const hasNext = lapIndex + 1 < items.length
+  const total = continuous ? timeline.total : duration
+  const position = continuous ? timeline.starts[lapIndex] + elapsed : elapsed
+  const finished = elapsed >= duration && (!continuous || !hasNext)
+  const gpsClock = useRef(0)
+
+  function jump(index: number, seconds: number, play: boolean) {
+    const target = items[index]
+    if (!target) return
+    choose(target.lap.lapNum)
+    gpsClock.current = seconds
+    setTime(seconds)
     const v = video.current
-    if (!item) return
-    if (v) v.currentTime = item.videoStartSec + duration * f
-    setTime(duration * f)
+    if (v) {
+      if (!play) v.pause()
+      v.currentTime = target.videoStartSec + seconds
+    }
+    setPlaying(play)
   }
+  function seek(f: number) {
+    jump(lapIndex, duration * f, playing)
+  }
+  function scrub(f: number) {
+    if (!continuous) return seek(f)
+    const target = timeline.at(total * f)
+    if (target) jump(target.index, target.elapsed, playing)
+  }
+  function toggle() {
+    if (finished) jump(continuous ? 0 : lapIndex, 0, true)
+    else setPlaying(!playing)
+  }
+
+  // 视频以媒体时钟为准。相邻圈过线时沿用同一个视频，不暂停或回拖。
   useEffect(() => {
     const v = video.current
-    if (!v || !item) return
-    v.pause()
+    if (!v || !item || dual) return
     v.playbackRate = rate
-    const resume = previousItem.current === item || (!previousItem.current && item === entry?.item)
-    previousItem.current = item
-    seek(resume ? elapsed / duration : 0)
-    let id = 0
-    function tick() {
-      if (!v) return
-      if (v.currentTime >= item.videoEndSec) {
-        v.pause()
-        if (v.currentTime > item.videoEndSec + 0.001)
-          v.currentTime = item.videoEndSec
-        setTime(duration)
-      } else setTime(Math.max(0, v.currentTime - item.videoStartSec))
-      if (!v.paused) id = requestAnimationFrame(tick)
-    }
-    const start = () => {
-      cancelAnimationFrame(id)
-      tick()
-    }
-    v.addEventListener('play', start)
-    return () => {
-      cancelAnimationFrame(id)
-      v.removeEventListener('play', start)
+    if (!playing) {
       v.pause()
-    }
-  }, [item, dual])
-  useEffect(() => {
-    if (!src) {
-      setPlaying(false)
-      setTime(0)
-    }
-  }, [src, item, dual])
-  useEffect(() => {
-    if (src || !playing || dual || !item) return
-    if (elapsed >= duration) {
-      setPlaying(false)
       return
     }
-    let last = performance.now(),
-      id = 0
+    let active = true
+    if (v.paused) void v.play().catch(() => {
+      if (!active) return
+      setPlaying(false)
+      setError('无法播放，请检查视频编码。')
+    })
+    return () => { active = false }
+  }, [playing, item, dual, rate, src])
+
+  useEffect(() => {
+    if (!playing || dual || !item) return
+    const v = video.current
+    let last = performance.now()
+    let id = 0
     function tick(now: number) {
       const dt = Math.min(0.25, Math.max(0, (now - last) / 1000))
       last = now
-      setTime((t) => Math.min(duration, t + dt * rate))
+      const seconds = v
+        ? Math.max(0, v.currentTime - item.videoStartSec)
+        : gpsClock.current + dt * rate
+      if (v ? v.currentTime >= item.videoEndSec || v.ended : seconds >= duration) {
+        const next = items[lapIndex + 1]
+        if (continuous && next && !v?.ended) {
+          if (v && Math.abs(next.videoStartSec - item.videoEndSec) > 0.001) {
+            jump(lapIndex + 1, 0, true)
+          } else {
+            const extra = v ? v.currentTime - next.videoStartSec : seconds - duration
+            gpsClock.current = Math.max(0, extra)
+            choose(next.lap.lapNum)
+            setTime(gpsClock.current)
+          }
+        } else {
+          v?.pause()
+          if (v && !v.ended) v.currentTime = item.videoEndSec
+          setTime(duration)
+          setPlaying(false)
+        }
+        return
+      }
+      gpsClock.current = seconds
+      setTime(Math.min(duration, seconds))
       id = requestAnimationFrame(tick)
     }
     id = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(id)
-  }, [src, playing, rate, dual, item, elapsed >= duration])
-  function toggle() {
-    const v = video.current
-    if (!src) {
-      if (elapsed >= duration) setTime(0)
-      setPlaying(!playing)
-      return
-    }
-    if (!v) return
-    if (!v.paused) return v.pause()
-    if (elapsed >= duration - 0.001) seek(0)
-    v.play().catch(() => setError('无法播放，请检查视频编码。'))
-  }
+  }, [playing, dual, item, rate, continuous, items, lapIndex, duration])
   const playback = useRef(toggle)
   useEffect(() => { playback.current = toggle })
   useEffect(() => {
@@ -433,7 +469,7 @@ export default function Studio({
           e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return
       const el = e.target
       if (el instanceof HTMLElement && (el.isContentEditable ||
-          el.closest('select, textarea, input:not([type="range"]), [role="textbox"]'))) return
+          el.closest('.rh-top, select, textarea, input:not([type="range"]), [role="textbox"]'))) return
       e.preventDefault()
       if (!e.repeat) playback.current()
     }
@@ -457,12 +493,16 @@ export default function Studio({
       error={logError}
       change={(entries, sel) => {
         setList(entries)
+        setError('')
         prefer(sel)
         setSettingsOpen(false)
         setFocus(false)
+        setAllLaps(false)
+        gpsClock.current = 0
+        setTime(0)
         choose(undefined)
       }}
-      close={picking ? () => onClose() : () => open(false)}
+      close={picking ? toWork : () => open(false)}
     />
   )
   if (picking)
@@ -480,6 +520,7 @@ export default function Studio({
           if (file) void importLog(file)
         }}
       >
+        <ModeHeader active="track" work={toWork} context={<span>赛道库</span>} />
         {chooser}
       </section>
     )
@@ -495,17 +536,17 @@ export default function Studio({
         src={src}
         look={look}
         models={models}
-        back={() => setDual(false)}
+        work={toWork}
+        back={toSingle}
       />
     )
-  const lapIndex = items.indexOf(item)
   const sideVisible = !layout || (showVideo && !focus)
   const graphVisible = chart && (!layout || !focus)
   return (
     <section
       className="ml-studio"
       role="dialog"
-      aria-label="赛道设计"
+      aria-label="三维复盘"
       onDrop={(e) => {
         e.stopPropagation()
         e.preventDefault()
@@ -516,89 +557,51 @@ export default function Studio({
         e.preventDefault()
       }}
     >
-      <header className="ml-bar">
-        <div>
-          <button aria-label="返回工作台" title="返回工作台" onClick={() => onClose(video.current?.currentTime)}>
-            <Icon name="back" />
-          </button>
-          <h1>{layout?.track.name ?? '未匹配赛道'}</h1>
-          <small>
-            {layout
-              ? item
-                ? '赛道复盘'
-                : '场地预览'
-              : preferred
-                ? '所选赛道与 GPS 不匹配'
-                : src
-                  ? '仅视频与遥测'
-                  : '仅遥测'}
-          </small>
-        </div>
-        <div className="ml-layout">
-          <button
-            disabled={!layout}
-            aria-pressed={mini}
-            onClick={() => setMini(!mini)}
-          >
-            <Icon name="map" />
-            小地图
-          </button>
-          <button
-            disabled={!layout}
-            aria-pressed={sideVisible}
-            onClick={() => {
-              setFocus(false)
-              setShowVideo(!sideVisible)
-            }}
-          >
-            <Icon name="camera" />
-            {src ? '视频' : '数据'}
-          </button>
-          <button
-            aria-pressed={graphVisible}
-            disabled={!item}
-            onClick={() => {
-              setFocus(false)
-              setChart(!graphVisible)
-            }}
-          >
-            <Icon name="chart" />
-            图表
-          </button>
-        </div>
-        <div>
-          <button
+      <ModeHeader
+        active="track"
+        work={toWork}
+        context={
+          <button aria-label="赛道库" aria-haspopup="dialog" aria-expanded={library}
+            title={layout ? layout.track.name + ' · 打开赛道库' : '打开赛道库'}
             onClick={() => {
               video.current?.pause()
               setPlaying(false)
               open(true)
-            }}
-          >
-            赛道库
+            }}>
+            <span>{layout?.track.name ?? (preferred ? '所选赛道与 GPS 不匹配' : '未匹配赛道')}</span>
           </button>
-          <button
-            disabled={!layout || !item?.lap.lapNum}
-            onClick={() => {
-              video.current?.pause()
-              setSettingsOpen(false)
-              setDual(true)
-            }}
-          >
-            双车对比
-          </button>
-          <button
-            disabled={!layout}
-            className="ml-config"
-            aria-label="设置"
-            aria-expanded={settingsOpen}
-            aria-controls="ml-appearance"
-            onClick={() => setSettingsOpen(!settingsOpen)}
-          >
-            <Icon name="settings" />
-            设置
-          </button>
-        </div>
-      </header>
+        }
+        compareTitle={canCompare ? '三维双车对比' : '需要匹配赛道并有完整圈'}
+        compare={!canCompare ? undefined : () => {
+          video.current?.pause()
+          setSettingsOpen(false)
+          setPlaying(false)
+          navigate('compare', () => setCompareFrom('track'))
+        }}
+      >
+        <button disabled={!layout} title="小地图" aria-label="小地图" aria-pressed={mini}
+          onClick={() => setMini(!mini)}>
+          <Icon name="map" />小地图
+        </button>
+        <button disabled={!layout} title={src ? '视频' : '数据'} aria-label={src ? '视频' : '数据'}
+          aria-pressed={sideVisible} onClick={() => {
+            setFocus(false)
+            setShowVideo(!sideVisible)
+          }}>
+          <Icon name={src ? 'camera' : 'target'} />{src ? '视频' : '数据'}
+        </button>
+        <button disabled={!item} title="图表" aria-label="图表" aria-pressed={graphVisible}
+          onClick={() => {
+            setFocus(false)
+            setChart(!graphVisible)
+          }}>
+          <Icon name="chart" />图表
+        </button>
+        <button disabled={!layout} title="设置" aria-label="设置" aria-expanded={settingsOpen}
+          aria-controls="ml-appearance" onClick={() => setSettingsOpen(!settingsOpen)}>
+          <Icon name="settings" />设置
+        </button>
+      </ModeHeader>
       {library && chooser}
       <main
         data-empty={!item}
@@ -704,9 +707,7 @@ export default function Studio({
                   ref={video}
                   muted={muted}
                   playsInline
-                  onPause={() => setPlaying(false)}
-                  onPlay={() => setPlaying(true)}
-                  onLoadedMetadata={() => seek(elapsed / duration)}
+                  onLoadedMetadata={(e) => { e.currentTarget.currentTime = item.videoStartSec + elapsed }}
                   onError={() => setError('视频加载失败，请检查文件。')}
                 />
               ) : (
@@ -818,14 +819,15 @@ export default function Studio({
                 <button
                   aria-label="上一圈"
                   disabled={lapIndex <= 0}
-                  onClick={() => choose(items[lapIndex - 1].lap.lapNum)}
+                  title="上一圈"
+                  onClick={() => jump(lapIndex - 1, 0, playing)}
                 >
                   <Icon name="prev" />
                 </button>
                 <button
                   className="ml-play"
                   aria-keyshortcuts="Space"
-                  title={playing ? '暂停（空格）' : '播放（空格）'}
+                  title={playing ? '暂停（空格）' : finished ? '重新播放（空格）' : '播放（空格）'}
                   aria-label={playing ? '暂停' : '播放'}
                   onClick={toggle}
                 >
@@ -833,10 +835,14 @@ export default function Studio({
                 </button>
                 <button
                   aria-label="下一圈"
-                  disabled={lapIndex >= items.length - 1}
-                  onClick={() => choose(items[lapIndex + 1].lap.lapNum)}
+                  title="播放下一圈"
+                  className="ml-next"
+                  data-ready={finished && hasNext}
+                  disabled={!hasNext}
+                  onClick={() => jump(lapIndex + 1, 0, true)}
                 >
                   <Icon name="next" />
+                  <span>下一圈</span>
                 </button>
               </div>
               <div
@@ -855,29 +861,38 @@ export default function Studio({
                 ))}
               </div>
               <input
-                aria-label="本圈进度"
+                aria-label={continuous ? '全部圈进度' : '本圈进度'}
                 style={{
                   background:
                     'linear-gradient(to right,#0a84ff ' +
-                    (elapsed / duration) * 100 +
+                    (position / total) * 100 +
                     '%,#49494d 0)',
                 }}
                 type="range"
                 min={0}
                 max={1}
                 step={0.0001}
-                value={elapsed / duration}
-                onChange={(e) => seek(+e.target.value)}
+                value={position / total}
+                onChange={(e) => scrub(+e.target.value)}
               />
               <div className="ml-clock">
-                <b>{clock(elapsed)}</b>
-                <small> / {clock(duration)}</small>
+                <b>{clock(position)}</b>
+                <small> / {clock(total)}</small>
               </div>
               <select
                 aria-label="选择圈次"
-                value={item.lap.lapNum}
-                onChange={(e) => choose(+e.target.value)}
+                value={continuous ? 'all' : item.lap.lapNum}
+                onChange={(e) => {
+                  const all = e.target.value === 'all'
+                  setAllLaps(all)
+                  jump(all ? 0 : items.findIndex(i => i.lap.lapNum === +e.target.value), 0, all)
+                }}
               >
+                {items.length > 1 && (
+                  <option value="all">
+                    {continuous ? `全部圈 · 第 ${item.lap.lapNum} 圈` : `全部圈 · 连播 ${items.length} 圈`}
+                  </option>
+                )}
                 {items.map(({ lap: l }) => (
                   <option key={l.lapNum} value={l.lapNum}>
                     {l.lapNum ? '第 ' + l.lapNum + ' 圈' : '日志片段'}　

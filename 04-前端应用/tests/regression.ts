@@ -1,3 +1,7 @@
+import { movieCamera } from '../src/mailang/movieCamera'
+import type { Run } from '../src/tracks/sessions'
+import { Vector3 } from 'three'
+import { smartShot } from '../src/mailang/smartShot'
 import assert from 'node:assert/strict'
 import { packGps, unpackGps, savedLag } from '../src/telemetry/racehudGps'
 import { embeddedGps, selectMedia } from '../src/telemetry/media'
@@ -8,7 +12,7 @@ import { gpsToVideo, videoToGps, validateRange } from '../src/telemetry/time'
 import { prepareTelemetry } from '../src/telemetry/prepare'
 import { createStartLightsCue, getStartLightsState } from '../src/themes/startLights'
 import { measureLapDistance } from '../src/telemetry/lapDistance'
-import { compareTimeAt, getComparableLaps, replayEntry } from '../src/telemetry/lapCompare'
+import { compareTimeAt, getComparableLaps, replayEntry, replayTimeline } from '../src/telemetry/lapCompare'
 import { analysisAt, buildLapAnalysis } from '../src/telemetry/lapAnalysis'
 import type { ComparableLap } from '../src/telemetry/lapCompare'
 import { time, values } from '../src/themes/studio/graphics'
@@ -26,6 +30,35 @@ function test(name: string, fn: () => void) {
   try { fn(); console.log('通过：' + name) }
   catch (e) { failures++; console.error('失败：' + name, (e as Error).message) }
 }
+test('智能双车镜头按速度拉远，过线前后不因采样窗口截断而推近', () => {
+  const segment = { start: 0, end: 5000, at: (t: number) => new Vector3(0, 0, Math.min(5000, Math.max(0, t)) * 0.018) }
+  const fast = smartShot(segment, 2000, 1, 16 / 9)
+  const slow = smartShot({ ...segment, at: t => new Vector3(0, 0, t * 0.006) }, 2000, 1, 16 / 9)
+  assert(slow.distance >= 17 && fast.distance > slow.distance && fast.lead > slow.lead)
+  for (const t of [0, 5000]) assert.deepEqual(smartShot(segment, t, 1, 16 / 9), fast)
+})
+test('智能镜头预判弯向，车距增大和竖屏时扩大取景范围', () => {
+  const segment = { start: 0, end: 5000, at: (t: number) => new Vector3(Math.max(0, t - 2100) / 100, 0, t / 100) }
+  const shot = smartShot(segment, 2000, 6, 16 / 9)
+  assert(shot.heading.x > 0 && shot.heading.z > 0)
+  assert(shot.distance > smartShot(segment, 2000, 1, 16 / 9).distance)
+  assert(smartShot(segment, 2000, 6, 9 / 16).distance > shot.distance)
+})
+test('三维导出按圈时间连续取景，跨五秒边界和回拖不跳机位', () => {
+  const run = (x: number) => ({
+    axis: { duration: 15, distanceAt: (t: number) => t * 10, timeAt: (s: number) => s / 10 },
+    item: { lap: { startT: 0, endT: 15000 } },
+    path: () => ({ start: 0, end: 15000, at: (t: number) => new Vector3(x, 0, t * 0.01) }),
+  } as Run)
+  for (const orbit of [false, true]) {
+    const pose = movieCamera([run(0), run(2)], false, 9 / 16, orbit)
+    const mid = pose(5)!
+    assert(mid.eye.distanceTo(pose(5 - 1 / 60)!.eye) < 0.4)
+    assert(mid.eye.distanceTo(pose(5 + 1 / 60)!.eye) < 0.4)
+    assert(Math.abs(mid.aim.x - 1) < 1e-6)
+    assert.deepEqual(pose(5), mid)
+  }
+})
 function sample(t: number, lapNum = 1, lapTimeInLap = t) {
   return { t, lapNum, lapTimeInLap, lat: 30, lng: 114, speed: 30, heading: 0, altitude: 0, sats: 10, acceleration: 0, gLong: 0, gLat: 0, distance: 0 }
 }
@@ -146,6 +179,16 @@ function analysisLap(duration: number, shift = 0): ComparableLap {
   }))
   return { samples, lap: { lapNum: 1, startT: 0, endT: duration * 1000, lapTime: duration, isBest: false, isCurrent: false }, videoStartSec: 0, videoEndSec: duration }
 }
+
+test('全部圈连播按可用圈累计，跨线进入下一圈，末尾停在最后一帧', () => {
+  const next = { ...analysisLap(61.3), videoStartSec: 75, videoEndSec: 136.3 }
+  const timeline = replayTimeline([analysisLap(58.47), next])
+  assert.equal(replayTimeline([]).at(0), undefined)
+  assert.deepEqual(timeline.at(-1), { index: 0, elapsed: 0 })
+  assert.deepEqual(timeline.at(58.47), { index: 1, elapsed: 0 })
+  assert.equal(compareTimeAt(next, timeline.at(59.47)!.elapsed), 76)
+  assert.deepEqual(timeline.at(200), { index: 1, elapsed: 61.3 })
+})
 
 test('同位置秒差从零开始，慢圈为正，终点等于真实圈时差', () => {
   const result = buildLapAnalysis(analysisLap(60), analysisLap(66))

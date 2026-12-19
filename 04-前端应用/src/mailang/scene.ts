@@ -1,3 +1,5 @@
+import type { CameraPose } from './movieCamera'
+import { smartShot } from './smartShot'
 import { extent } from '../tracks/library'
 import { dynamics, spin, type Wheels } from './motion'
 import { createDriver } from './driver'
@@ -331,6 +333,7 @@ export function createTrack(
               depthWrite: mat.depthWrite,
             })
           const base = originals.get(mat)!
+          const wasTransparent = mat.transparent
           if (alpha === 1) Object.assign(mat, base)
           else
             Object.assign(mat, {
@@ -338,7 +341,7 @@ export function createTrack(
               opacity: base.opacity * alpha,
               depthWrite: false,
             })
-          mat.needsUpdate = true
+          if (wasTransparent !== mat.transparent) mat.needsUpdate = true
         }
       })
     }
@@ -365,14 +368,13 @@ export function createTrack(
   const actors = [primary]
   if (compare) actors.push(actor(0xff802a))
   let cameraTarget = 0
-  let autoDistance = 0
+
   let previousYaw = 0
   let mode: Mode = '全景',
     last: T.Vector3 | undefined
   function view(next: Mode) {
     mode = next
     last = undefined
-    autoDistance = 0
     const top = mode === '俯视'
     const distance =
       (track.id === 'mailang'
@@ -426,7 +428,7 @@ export function createTrack(
     follow(look)
     render()
   }
-  function follow(look: Look) {
+  function follow(look: Look, frames?: { path: ReplayPath; time: number }[]) {
     if (mode !== '跟车') return
     const active = actors.filter((c) => c.vehicle.visible)
     if (!active.length) {
@@ -446,10 +448,14 @@ export function createTrack(
       )
       bounds.getCenter(p)
       const radius = bounds.getSize(new T.Vector3()).length() / 2
-      ideal = Math.max(
-        12,
-        (radius + 1.65) / (0.24 * Math.min(camera.aspect, 1)),
-      )
+      const focus = frames?.[actors.indexOf(target)]
+      const segment = focus?.path(focus.time)
+      if (segment && focus) {
+        const shot = smartShot(segment, focus.time, radius, camera.aspect)
+        if (shot.heading.lengthSq()) forward.copy(shot.heading)
+        p.addScaledVector(forward, shot.lead)
+        ideal = shot.distance
+      }
     }
     const yaw = Math.atan2(forward.x, forward.z)
     if (!last) {
@@ -464,20 +470,21 @@ export function createTrack(
       controls.target.add(p.clone().sub(last))
       camera.position.copy(controls.target).add(relative)
     }
-    if (smart && !manual) {
+    if (smart && ideal && !manual) {
       const offset = camera.position.clone().sub(controls.target)
-      if (!autoDistance || ideal > autoDistance * 1.35) autoDistance = ideal
-      else autoDistance += (ideal - autoDistance) * 0.16
       controls.target.copy(p)
-      camera.position
-        .copy(p)
-        .add(offset.setLength(Math.max(ideal * 0.85, autoDistance)))
+      camera.position.copy(p).add(offset.setLength(ideal))
     }
     previousYaw = yaw
     last = p
     controls.update()
   }
   let ghostOn = false
+  function ghostOpacity(position: T.Vector3) {
+    if (!ghostOn) return 1
+    const gap = position.distanceTo(vehicle.position)
+    return 0.46 + 0.54 * T.MathUtils.smoothstep(gap, 1.15, 2.3)
+  }
   function multi(
     frames: {
       samples: Sample[]
@@ -488,10 +495,10 @@ export function createTrack(
     }[],
     target: number,
     ghost: boolean,
+    pose?: CameraPose,
   ) {
     if (cameraTarget !== target) {
       last = undefined
-      autoDistance = 0
       cameraTarget = target
     }
     while (actors.length < frames.length) {
@@ -514,14 +521,13 @@ export function createTrack(
       car.label.textContent =
         f.name + '  ' + (m?.speed ?? 0).toFixed(0) + ' km/h'
       car.label.style.background = f.look.color
-      if (i)
-        car.opacity(
-          ghost && car.vehicle.position.distanceTo(vehicle.position) < 2.3
-            ? 0.46
-            : 1,
-        )
+      if (i) car.opacity(ghostOpacity(car.vehicle.position))
     })
-    follow(settings)
+    if (pose) {
+      camera.position.copy(pose.eye)
+      controls.target.copy(pose.aim)
+      controls.update()
+    } else follow(settings, frames)
     render()
   }
   view('全景')
@@ -535,7 +541,6 @@ export function createTrack(
         ratio: renderer.getPixelRatio(),
         last: last?.clone(),
         previousYaw,
-        autoDistance,
         cameraTarget,
       }
       function size(w: number, h: number, ratio: number) {
@@ -560,7 +565,6 @@ export function createTrack(
         controls.target.copy(prior.target)
         last = prior.last
         previousYaw = prior.previousYaw
-        autoDistance = prior.autoDistance
         cameraTarget = prior.cameraTarget
         controls.update()
       }
@@ -603,13 +607,7 @@ export function createTrack(
       await car.lab.select(model, kit)
       if (!dead) {
         car.resetTint()
-        car.opacity(
-          i &&
-            ghostOn &&
-            car.vehicle.position.distanceTo(vehicle.position) < 2.3
-            ? 0.46
-            : 1,
-        )
+        car.opacity(i ? ghostOpacity(car.vehicle.position) : 1)
         render()
       }
     },

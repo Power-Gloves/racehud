@@ -1,3 +1,5 @@
+import { Icon } from '../mailang/Instruments'
+import { ModeHeader } from './ModeHeader'
 import { lapClock as formatTime } from '../telemetry/session'
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -5,7 +7,7 @@ import type { Sample } from '../types'
 import { interpolateSampleAt } from '../telemetry/laps'
 import { compareTimeAt, type ComparableLap } from '../telemetry/lapCompare'
 import { analysisAt, buildLapAnalysis } from '../telemetry/lapAnalysis'
-import LapComparisonChart, { signed } from './LapComparisonChart'
+import LapComparisonChart from './LapComparisonChart'
 import { useComparePlayback } from '../hooks/useComparePlayback'
 import './lapCompare.css'
 
@@ -14,86 +16,109 @@ interface Props {
   laps: ComparableLap[]
   unit: 'kph' | 'mph'
   onClose: () => void
+  onTrack: () => void
 }
 
 const COLORS = ['#59b5ff', '#fb923c'] as const
 
-export default function LapCompare({ videoUrl, laps, unit, onClose }: Props) {
+export default function LapCompare({ videoUrl, laps, unit, onClose, onTrack }: Props) {
   const [firstNum, setFirstNum] = useState(laps[0]?.lap.lapNum)
   const [secondNum, setSecondNum] = useState(laps[1]?.lap.lapNum)
   const first = laps.find(l => l.lap.lapNum === firstNum) ?? laps[0]
   const second = laps.find(l => l.lap.lapNum === secondNum) ?? laps.find(l => l !== first)
   const pair = useMemo(() => first && second ? [first, second] as const : null, [first, second])
   const analysis = useMemo(() => pair ? buildLapAnalysis(pair[0], pair[1]) : null, [pair])
-  const { elapsed, ready, setReady, playing, setPlaying, playError, setPlayError, mode, setMode, videos, elapsedRef, positionMode, maxTime, cursor, times, timesAt, seek } = useComparePlayback(pair, analysis)
+  const { elapsed, ready, setReady, playing, setPlaying, playError, setPlayError, setMode, videos, elapsedRef, positionMode, maxTime, cursor, times, timesAt, seek } = useComparePlayback(pair, analysis)
 
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.repeat && !event.defaultPrevented && !event.isComposing) onClose() }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
+  const delta = pair ? pair[1].lap.lapTime - pair[0].lap.lapTime : 0
+  const speedUnit = unit === 'mph' ? 'mph' : 'km/h'
+  const toggle = () => {
+    setPlayError('')
+    if (!playing && elapsedRef.current >= maxTime) seek(0)
+    setPlaying(v => !v)
+  }
+
   return createPortal(
     <div className="lap-compare" role="dialog" aria-modal="true" aria-label="双圈对比">
+      <ModeHeader active="compare" context={<span>双圈视频对比</span>} work={onClose} track={onTrack}>
+        <div className="compare-summary" title="整圈用时差（B − A）">
+          {delta === 0 ? '圈时相同' : delta > 0 ? 'B 圈慢' : 'B 圈快'}
+          <strong style={{ color: delta === 0 ? 'inherit' : delta > 0 ? '#ff6868' : '#52dfae' }}>{Math.abs(delta).toFixed(3)} s</strong>
+        </div>
+      </ModeHeader>
       <div className="compare-workspace">
-        <header className="compare-header">
-          <div>
-            <h2><span>racehud</span> 双圈对比</h2>
-            <p>A 为参考圈 · 蓝色 A / 橙色 B · 速度和秒差按对应赛道位置分析</p>
-          </div>
-          <button type="button" onClick={onClose} className="compare-small-button">返回主界面 ×</button>
-        </header>
         {pair && <>
-          <div className="compare-summary"><span>整圈 Δ <strong style={{ color: pair[1].lap.lapTime > pair[0].lap.lapTime ? '#f87171' : '#6ee7b7' }}>{signed(pair[1].lap.lapTime - pair[0].lap.lapTime, 3)} s</strong></span></div>
           <div className="compare-videos">
             {pair.map((lap, index) => {
               const current = interpolateSampleAt(lap.samples, lap.lap.startT + Math.min(times[index], lap.lap.lapTime) * 1000)
               return <section key={`${index}-${lap.lap.lapNum}`} className="compare-panel compare-video-panel">
                 <div className="compare-panel-head">
-                  <div className="flex items-center gap-3">
-                    <span className="h-2.5 w-2.5 rounded-full" style={{ background: COLORS[index] }} />
-                    <label className="text-sm font-medium">{index === 0 ? 'A 圈' : 'B 圈'}</label>
+                  <div className="compare-lap">
+                    <b style={{ background: COLORS[index] }}>{index ? 'B' : 'A'}</b>
                     <select aria-label={index === 0 ? '参考 A 圈' : '对比 B 圈'} value={lap.lap.lapNum} onChange={e => index === 0 ? setFirstNum(+e.target.value) : setSecondNum(+e.target.value)} className="compare-select">
-                      {laps.filter(option => option.lap.lapNum !== pair[1 - index].lap.lapNum).map(option => <option key={option.lap.lapNum} value={option.lap.lapNum}>第 {option.lap.lapNum} 圈</option>)}
+                      {laps.filter(option => option.lap.lapNum !== pair[1 - index].lap.lapNum).map(option => <option key={option.lap.lapNum} value={option.lap.lapNum}>第 {option.lap.lapNum} 圈　{formatTime(option.lap.lapTime, 3)}{option.lap.isBest ? ' ★' : ''}</option>)}
                     </select>
                   </div>
-                  <strong className="font-mono text-lg" style={{ color: COLORS[index] }}>{formatTime(lap.lap.lapTime)}</strong>
+                  <strong className="compare-speed" style={{ color: COLORS[index] }}>
+                    {current ? (current.speed * (unit === 'mph' ? .621371 : 1)).toFixed(1) : '—'} <small>{speedUnit}</small>
+                  </strong>
                 </div>
                 <div className="compare-video">
                   {!ready[index] && <span className="video-wait">{playError || '正在加载画面…'}</span>}
-                  <video onLoadedData={e => {
+                  <video onCanPlay={e => {
+                      if (e.currentTarget.videoWidth) setReady(old => old[index] ? old : old.map((r, i) => index === i || r))
+                    }} onLoadedData={e => {
                       if (!e.currentTarget.videoWidth) {
                         setPlaying(false)
                         setPlayError((index ? 'B' : 'A') + ' 圈未解码出视频画面，请检查浏览器的解码支持')
-                      } else setReady(old => old.map((r,i) => index === i || r))
+                      }
                     }}
                     onError={() => {setPlaying(false);setPlayError((index ? 'B' : 'A') + ' 圈无法解码，请检查视频格式')}} ref={videos[index]} src={videoUrl} preload="auto" playsInline muted={index === 1 || positionMode} onLoadedMetadata={e => { e.currentTarget.currentTime = compareTimeAt(lap, timesAt(elapsedRef.current)[index]) }} className="h-full w-full object-contain" /></div>
                 <div className="compare-video-readings">
-                  <span>全程 {(lap.samples[lap.samples.length - 1].distance - lap.samples[0].distance).toFixed(0)} m · 已行驶 {Math.max(0, (current?.distance ?? lap.samples[0].distance) - lap.samples[0].distance).toFixed(0)} m</span>
-                  <span>当前 {Math.round((current?.speed ?? 0) * (unit === 'mph' ? 0.621371 : 1))} {unit === 'mph' ? 'mph' : 'km/h'}</span>
-                  <span>用时 {Math.min(times[index], lap.lap.lapTime).toFixed(2)} s</span>
+                  <span title="已行驶里程 / 全圈里程">
+                    <Icon name="trail" />
+                    {Math.max(0, (current?.distance ?? lap.samples[0].distance) - lap.samples[0].distance).toFixed(1)}
+                    <span> / {(lap.samples[lap.samples.length - 1].distance - lap.samples[0].distance).toFixed(1)} m</span>
+                  </span>
+                  <b title="本圈用时">{formatTime(Math.min(times[index], lap.lap.lapTime), 3)}</b>
                 </div>
               </section>
             })}
           </div>
           <div className="compare-controls">
             <div className="compare-control-row">
-              <button type="button" onClick={() => { setPlayError(''); if (!playing && elapsedRef.current >= maxTime) seek(0); setPlaying(v => !v) }} disabled={!ready.every(Boolean)} className="compare-play">{playing ? '暂停' : '播放'}</button>
-              <span className="min-w-20 font-mono text-sm">{formatTime(elapsed)}</span>
-              <input type="range" min="0" max={maxTime} step="any" value={elapsed} onChange={e => seek(+e.target.value)} aria-label="对比进度" className="flex-1 accent-orange-400" />
-              <span className="min-w-20 text-right font-mono text-sm text-slate-400">{formatTime(maxTime)}</span>
-              <div className="compare-mode" aria-label="回放对齐方式">
-                {(['position', 'time'] as const).map(option => <button key={option} type="button" disabled={option === 'position' && !analysis?.points.length} aria-pressed={mode === option} onClick={() => { setPlaying(false); setMode(option); seek(elapsedRef.current, option) }}>{option === 'position' ? '同位置分析' : '同时间回放'}</button>)}
+              <div className="compare-transport">
+                <button aria-label="回到起点" title="回到起点" onClick={() => seek(0)}><Icon name="prev" /></button>
+                <button onClick={toggle} disabled={!ready.every(Boolean)} className="compare-play" aria-label={playing ? '暂停' : '播放'}>
+                  <Icon name={playing ? 'pause' : 'play'} />
+                </button>
               </div>
+              <div className="compare-mode" role="group" aria-label="回放对齐方式">
+                {(['time', 'position'] as const).map(option => <button key={option}
+                  disabled={option === 'position' && !analysis?.points.length}
+                  title={option === 'position' ? 'B 圈跟随 A 圈位置调整播放速度，两路静音' : '按过线后的用时同步，播放 A 圈声音'}
+                  aria-pressed={positionMode === (option === 'position')}
+                  onClick={() => { setPlaying(false); setMode(option); seek(elapsedRef.current, option) }}>
+                  {option === 'position' ? '距离同步' : '时间同步'}
+                </button>)}
+              </div>
+              <input type="range" min="0" max={maxTime} step="any" value={elapsed} onChange={e => seek(+e.target.value)} aria-label="对比进度"
+                style={{ background: `linear-gradient(to right,#0a84ff ${maxTime ? elapsed / maxTime * 100 : 0}%,#49494d 0)` }} />
+              <div className="compare-clock">{formatTime(elapsed, 3)} <span>/ {formatTime(maxTime, 3)}</span></div>
             </div>
             {playError && <p className="mt-2 text-sm text-amber-300">{playError}</p>}
-            {analysis?.warning && <p className="mt-2 text-xs text-amber-300">{analysis.warning}</p>}
+            {analysis?.points.length && analysis.warning ? <p className="mt-2 text-xs text-amber-300">{analysis.warning}</p> : null}
           </div>
           <div className="compare-analysis-grid">
             <RouteCompare pair={pair} times={times} />
             {analysis && <LapComparisonChart analysis={analysis} cursor={cursor} unit={unit} onSeekDistance={distance => { const point = analysisAt(analysis, distance); if (point) { setPlaying(false); setMode('position'); seek(point.timeA, 'position') } }} />}
           </div>
-          <p className="compare-note">{positionMode ? '同位置分析会调整 B 视频的播放节奏以匹配 A 圈位置；两路静音。' : '同时间回放按各圈冲线后经过时间播放，快慢圈会出现在不同位置。'} GPS 对齐为估算；图表 Δ时间 = B 用时 − A 用时，终点为两圈完整圈时差。</p>
         </>}
       </div>
     </div>, document.body,
@@ -132,8 +157,15 @@ function RouteCompare({ pair, times }: { pair: readonly [ComparableLap, Comparab
   const difference = pair[1].samples[pair[1].samples.length-1].distance - pair[1].samples[0].distance
     - (pair[0].samples[pair[0].samples.length-1].distance - pair[0].samples[0].distance)
   return <section className="compare-panel compare-map-panel">
-    <div className="compare-panel-head"><h3>行车线对比</h3><span className="text-xs text-gray-400">同一比例</span></div>
+    <div className="compare-panel-head">
+      <h3><Icon name="map" />行车线</h3>
+      <span title={map.rotated ? '两圈同一比例，共同旋转' : '两圈同一比例'}>
+        {Math.abs(difference) < .05 ? '两圈等长' : (difference > 0 ? 'B 圈多 ' : 'A 圈多 ') + Math.abs(difference).toFixed(1) + ' m'}
+      </span>
+    </div>
+    <div className="compare-map-surface">
     <svg viewBox="0 0 360 310" className="compare-map" role="img" aria-label="两圈行车线叠加图">
+      <path d={map.paths[0]} fill="none" stroke="#ffffff19" strokeWidth="11" strokeLinejoin="round" />
       <path d={map.paths[0]} fill="none" stroke={COLORS[0]} strokeWidth="3" strokeLinejoin="round" opacity=".85" />
       <path d={map.paths[1]} fill="none" stroke={COLORS[1]} strokeWidth="3" strokeLinejoin="round" opacity=".85" />
       {pair.map((lap, i) => {
@@ -143,6 +175,6 @@ function RouteCompare({ pair, times }: { pair: readonly [ComparableLap, Comparab
         return <g key={lap.lap.lapNum}><circle cx={p.x} cy={p.y} r={i ? 4 : 8} fill={COLORS[i]} stroke="#181818" strokeWidth="2" /><text x={p.x + (i ? 10 : -20)} y={p.y - 10} fill={COLORS[i]} fontSize="13" fontWeight="bold">{i ? 'B' : 'A'}</text></g>
       })}
     </svg>
-    <div className="compare-map-caption">{Math.abs(difference)<.05 ? '两圈等长' : (difference > 0 ? 'B 圈更长 ' : 'A 圈更长 ') + Math.abs(difference).toFixed(1) + ' m'}{map.rotated ? ' · 轨迹共同旋转' : ''}</div>
+    </div>
   </section>
 }

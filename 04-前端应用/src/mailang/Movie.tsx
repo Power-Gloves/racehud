@@ -19,6 +19,7 @@ export function Movie({
   ) => Promise<void>
   close: () => void
 }) {
+  const [fps, setFps] = useState<30 | 60>(60)
   const [size, resize] = useState(1080),
     [portrait, vertical] = useState(false),
     [style, camera] = useState(keys.length >= 2 ? '关键帧' : '智能跟车')
@@ -29,6 +30,15 @@ export function Movie({
     [percent, set] = useState(0)
   const task = useRef<AbortController>()
   useEffect(() => () => task.current?.abort(), [])
+  useEffect(() => {
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing) return
+      event.stopPropagation()
+      if (!busy && !event.repeat && !event.defaultPrevented) close()
+    }
+    window.addEventListener('keydown', escape, true)
+    return () => window.removeEventListener('keydown', escape, true)
+  }, [busy, close])
   async function go() {
     if (
       !(from >= 0 && to <= limit + 0.0005 && from < to && to - from >= 0.034)
@@ -42,7 +52,7 @@ export function Movie({
     wait(true)
     try {
       await render(
-        { start: from, end: Math.min(limit, to), portrait, size, style, keys },
+        { start: from, end: Math.min(limit, to), portrait, size, fps, style, keys },
         ctl.signal,
         set,
       )
@@ -76,6 +86,13 @@ export function Movie({
               <option value={720}>720p</option>
               <option value={1080}>1080p</option>
               <option value={2160}>4K</option>
+            </select>
+          </label>
+          <label>
+            帧率
+            <select value={fps} onChange={(e) => setFps(e.target.value === '60' ? 60 : 30)}>
+              <option value={30}>30 fps</option>
+              <option value={60}>60 fps</option>
             </select>
           </label>
           <label>
@@ -115,7 +132,7 @@ export function Movie({
             />
           </label>
           <small>
-            范围 0 – {limit.toFixed(3)} 秒。MP4 · 30 fps ·
+            范围 0 – {limit.toFixed(3)} 秒。MP4 · {fps} fps ·
             三维画面与速度、秒差，无原片和声音。4K 需要浏览器和硬件支持。
           </small>
           <small>

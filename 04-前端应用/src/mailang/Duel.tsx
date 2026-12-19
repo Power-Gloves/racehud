@@ -1,3 +1,4 @@
+import { ModeHeader } from '../components/ModeHeader'
 import { Movie } from './Movie'
 import type { Key } from './film'
 import { Race } from './Race'
@@ -21,10 +22,10 @@ import {
 import type { Sample } from '../types'
 import { GPlot } from './Instruments'
 import './review.css'
-import type { Look } from './Appearance'
+import { VehicleOptions, type Look } from './Appearance'
 import { createTrack } from './scene'
 import { Icon, MiniMap } from './Instruments'
-import { kits, type Model } from './showroom'
+import type { Model } from './showroom'
 import './duel.css'
 
 const colors = ['#48a5ff', '#ff913b']
@@ -45,6 +46,7 @@ type Props = {
   look: Look
   models: Model[]
   back: () => void
+  work: () => void
 }
 function read(run: Run, t: number) {
   return interpolateSampleAt(run.item.samples, run.item.lap.startT + 1000 * t)!
@@ -138,7 +140,7 @@ export function Duel(props: Props) {
   }
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
+      if (e.key !== 'Escape' || e.repeat || e.isComposing || e.defaultPrevented) return
       if (manage) {
         e.stopPropagation()
         open(false)
@@ -161,9 +163,7 @@ export function Duel(props: Props) {
     >
       {runs.length < 2 ? (
         <section className="ml-studio duel">
-          <header className="ml-bar">
-            <button onClick={back}>返回单车</button>
-          </header>
+          <ModeHeader active="compare" context={<span>{layout.track.name}</span>} work={props.work} track={back} />
           <p>
             {runs.length
               ? '只有一个有效圈，可以再加入一位车手。'
@@ -173,20 +173,11 @@ export function Duel(props: Props) {
             <button onClick={() => open(true)}>车手管理</button>
           )}
         </section>
-      ) : racing ? (
-        <Race
-          layout={layout}
-          groups={groups}
-          look={look}
-          close={() => watch(false)}
-          manage={() => open(true)}
-        />
       ) : (
         <Player
-          race={(pair) => {
-            pick(pair)
-            watch(true)
-          }}
+          managing={manage}
+          racing={racing}
+          watch={watch}
           key={version}
           {...props}
           runs={runs}
@@ -211,7 +202,9 @@ export function Duel(props: Props) {
 
 function Player({
   runs,
-  race,
+  racing,
+  managing,
+  watch,
   groups,
   choice,
   manage,
@@ -220,8 +213,11 @@ function Player({
   look,
   models,
   back,
+  work,
 }: Props & {
-  race: (pair: Run[]) => void
+  managing: boolean
+  racing: boolean
+  watch: (value: boolean) => void
   runs: Run[]
   groups: Group[]
   choice?: Run[]
@@ -239,23 +235,11 @@ function Player({
       choice?.[1] ??
       (groups.length > 1
         ? best(groups[1].runs)
-        : (runs.find((r) => r.item.lap.lapNum === 12 && r !== a) ??
-          runs.find((r) => r !== a)!)),
+        : best(runs.filter((r) => r !== a))),
   )
   const pair = useMemo(() => [a, b], [a, b])
   const [movie, exporting] = useState(false),
     [keys, record] = useState<Key[]>([])
-  useEffect(() => {
-    if (!movie) return
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation()
-        if (!document.querySelector('.rh-card progress')) exporting(false)
-      }
-    }
-    window.addEventListener('keydown', esc, true)
-    return () => window.removeEventListener('keydown', esc, true)
-  }, [movie])
   function keyframe() {
     if (!scene.current) return
     play(false)
@@ -287,7 +271,8 @@ function Player({
   const [audio, setAudio] = useState(-1),
     [error, setError] = useState(''),
     [message, setMessage] = useState('')
-  const [options, setOptions] = useState(() =>
+  const [editingCar, editCar] = useState(0)
+  const [defaultCars] = useState(() =>
     colors.map(
       (color, i): Look => ({
         ...look,
@@ -311,6 +296,7 @@ function Player({
       }),
     ),
   )
+  const [options, setOptions] = useState(defaultCars)
   const limit = distance
     ? a.axis.duration
     : Math.max(a.axis.duration, b.axis.duration)
@@ -333,6 +319,19 @@ function Player({
     },
     [distance, a],
   )
+  useEffect(() => {
+    if (managing || racing || movie) return
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.repeat || e.isComposing || e.defaultPrevented) return
+      if (settings) configure(false)
+      else if (analysis) inspect(false)
+      else if (selected) chooseSector()
+      else return
+      e.stopPropagation()
+    }
+    window.addEventListener('keydown', esc, true)
+    return () => window.removeEventListener('keydown', esc, true)
+  }, [managing, racing, movie, settings, analysis, selected, chooseSector])
   const closeReview = useCallback(() => inspect(false), [])
   const current = compareAt(a.axis, b.axis, time, distance)
   const fraction = distance ? current.s / layout.length : time / limit
@@ -349,7 +348,7 @@ function Player({
   const [retry, reset] = useState(0)
   const [revision, bump] = useState(0)
   useEffect(() => {
-    if (!host.current) return
+    if (racing || !host.current) return
     try {
       scene.current = createTrack(host.current, setMessage, layout.track, true)
     } catch {
@@ -368,7 +367,7 @@ function Player({
       scene.current?.dispose()
       scene.current = undefined
     }
-  }, [layout, retry])
+  }, [layout, retry, racing])
   useEffect(() => {
     options.forEach(
       (o, i) =>
@@ -386,10 +385,11 @@ function Player({
     options[1].kit,
     layout,
     retry,
+    racing,
   ])
   useEffect(() => {
     scene.current?.view(view === 3 ? '俯视' : view === 4 ? '全景' : '跟车')
-  }, [view, layout, retry])
+  }, [view, layout, retry, racing])
   useEffect(() => {
     scene.current?.multi(
       pair.map((r, i) => ({
@@ -402,7 +402,7 @@ function Player({
       view - 1,
       ghost,
     )
-  }, [pair, time, distance, view, options, seconds, labels, ghost, retry])
+  }, [pair, time, distance, view, options, seconds, labels, ghost, retry, racing])
   useEffect(() => {
     if (!playing) return
     let id = 0,
@@ -484,6 +484,10 @@ function Player({
   function update(i: number, change: Partial<Look>) {
     setOptions((old) => old.map((o, j) => (i === j ? { ...o, ...change } : o)))
   }
+  // 比赛回放沿用对比组件的状态，同时释放对比画布和视频。
+  if (racing)
+    return <Race layout={layout} groups={groups} look={look} work={work} track={back}
+      close={() => watch(false)} manage={manage} />
   return (
     <section
       className="ml-studio duel"
@@ -496,66 +500,15 @@ function Player({
       }}
       onDragOver={(e) => e.preventDefault()}
     >
-      <header className="ml-bar">
-        <div>
-          <button onClick={back} aria-label="返回单车">
-            <Icon name="back" />
-          </button>
-          <h1>{layout.track.name}</h1>
-          <small>双车对比</small>
-        </div>
-        <div className="ml-segments ml-rates">
-          {['时间同步', '距离同步'].map((s, i) => (
-            <button
-              key={s}
-              aria-pressed={distance === !!i}
-              onClick={() => {
-                setTime(Math.min(time, a.axis.duration))
-                if (distance !== !!i) record([])
-                setDistance(!!i)
-              }}
-            >
-              {s}
-            </button>
-          ))}
-        </div>
-        <div>
-          <button
-            onClick={() => {
-              play(false)
-              exporting(true)
-            }}
-          >
-            三维导出
-          </button>
-          <button onClick={() => race(pair)}>比赛回放</button>
-          <button
-            aria-pressed={analysis}
-            onClick={() => {
-              inspect(!analysis)
-            }}
-          >
-            分段分析
-          </button>
-          <button
-            onClick={() => {
-              play(false)
-              manage()
-            }}
-          >
-            车手管理
-          </button>
-          <button onClick={() => restart(b, a)}>⇄ 交换 A/B</button>
-          <button
-            className="ml-config"
-            aria-expanded={settings}
-            onClick={() => configure(!settings)}
-          >
-            <Icon name="settings" />
-            设置
-          </button>
-        </div>
-      </header>
+      <ModeHeader active="compare" context={<span>{layout.track.name}</span>} work={work} track={back}>
+        <button title="设置" aria-label="设置" aria-controls="duel-appearance" aria-expanded={settings} onClick={() => configure(!settings)}>
+          <Icon name="settings" />设置
+        </button>
+        <button onClick={() => { play(false); exporting(true) }}>三维导出</button>
+        <button aria-pressed={analysis} onClick={() => { configure(false); inspect(!analysis) }}>分段分析</button>
+        <button onClick={() => { play(false); manage() }}>车手管理</button>
+        <button onClick={() => { play(false); watch(true) }}>比赛回放</button>
+      </ModeHeader>
       {movie && (
         <Movie
           limit={limit}
@@ -638,6 +591,9 @@ function Player({
                 </button>
               ))}
             </div>
+            <button className="duel-swap" title="交换 A/B" aria-label="交换 A/B" onClick={() => restart(b, a)}>
+              ⇄ A/B
+            </button>
           </nav>
           <MiniMap
             track={layout.track}
@@ -695,62 +651,30 @@ function Player({
             </div>
           )}
           {settings && (
-            <div className="ml-appearance duel-options">
-              <div className="ml-title">
-                <b>对比设置</b>
-                <button onClick={() => configure(false)} aria-label="关闭设置">
-                  ×
-                </button>
-              </div>
-              {options.map((o, i) => (
-                <div key={i}>
-                  <div className="ml-title">
-                    <b style={{ color: o.color }}>{i ? 'B' : 'A'} 车</b>
-                    <label>
-                      头盔
-                      <input
-                        type="color"
-                        value={o.helmet}
-                        onChange={(e) => update(i, { helmet: e.target.value })}
-                      />
-                    </label>
-                  </div>
-                  <select
-                    aria-label={(i ? 'B' : 'A') + ' 车型'}
-                    value={o.model || o.kart}
-                    onChange={(e) => {
-                      const v = e.target.value
-                      update(
-                        i,
-                        v === '娱乐车' || v === '竞技车'
-                          ? { model: '', kart: v }
-                          : { model: v },
-                      )
-                    }}
-                  >
-                    <option>竞技车</option>
-                    <option>娱乐车</option>
-                    {models.map((m) => (
-                      <option key={m.key} value={m.key}>
-                        {m.name}
-                      </option>
-                    ))}
-                  </select>
-                  {o.model === 'mod' && (
-                    <select
-                      aria-label={(i ? 'B' : 'A') + ' 涂装'}
-                      value={o.kit}
-                      onChange={(e) => update(i, { kit: +e.target.value })}
-                    >
-                      {kits.map((k, n) => (
-                        <option key={k} value={n}>
-                          {k}
-                        </option>
-                      ))}
-                    </select>
-                  )}
+            <div className="ml-appearance duel-options" role="region" id="duel-appearance" aria-label="对比设置">
+              <div className="duel-settings-head">
+                <div className="ml-title">
+                  <b>对比设置</b>
+                  <button title="重置两车外观和共用设置" onClick={() => {
+                    setOptions(defaultCars)
+                    setSeconds(5)
+                    setGhost(true)
+                    setLabels(true)
+                  }}>全部重置</button>
+                  <button onClick={() => configure(false)} aria-label="关闭设置">×</button>
                 </div>
-              ))}
+                <div className="ml-options" role="group" aria-label="选择车辆">
+                  {['A', 'B'].map((name, i) => (
+                    <button key={name} aria-pressed={editingCar === i}
+                      onClick={() => editCar(i)} style={{ '--car-color': colors[i] } as React.CSSProperties}>
+                      {name} 车
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <VehicleOptions value={options[editingCar]} models={models}
+                update={change => update(editingCar, change)} />
+              <div className="duel-shared" />
               <div className="ml-title">
                 <b>尾迹时长</b>
               </div>
@@ -783,7 +707,6 @@ function Player({
                   onClick={() => setLabels(!labels)}
                 />
               </div>
-              <small>使用独立定位。距离同步会调整 B 车视频播放速度。</small>
             </div>
           )}
         </section>
@@ -920,6 +843,21 @@ function Player({
               >
                 <Icon name={playing ? 'pause' : 'play'} />
               </button>
+            </div>
+            <div className="ml-segments ml-rates">
+              {['时间同步', '距离同步'].map((s, i) => (
+                <button title={i ? '按赛道位置同步，自动调整 B 车视频速度' : '按各圈过线后的时间同步'}
+                  key={s}
+                  aria-pressed={distance === !!i}
+                  onClick={() => {
+                    setTime(Math.min(time, a.axis.duration))
+                    if (distance !== !!i) record([])
+                    setDistance(!!i)
+                  }}
+                >
+                  {s}
+                </button>
+              ))}
             </div>
             {selected && (
               <button title="退出分段复盘" onClick={() => chooseSector()}>

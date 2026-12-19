@@ -133,58 +133,7 @@ export function Appearance({
   close: () => void
 }) {
   const update = (part: Partial<Look>) => change({ ...v, ...part })
-  const selected = models.find((m) => m.key === v.model)
-  function toggle(
-    k: 'align' | 'driver' | 'marker' | 'dof' | 'closeUp',
-    label: string,
-  ) {
-    return (
-      <div className="ml-title">
-        <b>{label}</b>
-        <button
-          role="switch"
-          aria-label={label}
-          aria-checked={v[k]}
-          onClick={() => update({ [k]: !v[k] })}
-        />
-      </div>
-    )
-  }
-  function options(
-    k: 'kart' | 'style' | 'effect' | 'smoothing',
-    values: readonly string[],
-  ) {
-    return (
-      <div className="ml-options">
-        {values.map((label) => (
-          <button
-            key={label}
-            aria-pressed={v[k] === label && !(k === 'kart' && selected)}
-            onClick={() =>
-              update(
-                k === 'kart'
-                  ? { kart: label as Look['kart'], model: '' }
-                  : { [k]: label },
-              )
-            }
-          >
-            {k === 'kart' && (
-              <img
-                className="kart-preview"
-                alt=""
-                src={
-                  label === '娱乐车'
-                    ? new URL('./rental.png', import.meta.url).href
-                    : new URL('./race.png', import.meta.url).href
-                }
-              />
-            )}
-            {label}
-          </button>
-        ))}
-      </div>
-    )
-  }
+  const { options, toggle } = lookControls(v, models, update)
   function slider(
     k: 'pixels' | 'width' | 'seconds' | 'opacity',
     label: string,
@@ -231,66 +180,7 @@ export function Appearance({
           ×
         </button>
       </div>
-      {options('kart', karts)}
-      {models.length > 0 && (
-        <div className="ml-lab">
-          <label>
-            车辆展厅
-            <select
-              aria-label="展厅车模"
-              value={selected?.key ?? ''}
-              onChange={(e) => update({ model: e.target.value })}
-            >
-              <option value="">使用上方简化车模</option>
-              {models.map((m) => (
-                <option key={m.key} value={m.key}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          {selected?.key === 'mod' && (
-            <div className="ml-kits">
-              {[9, 0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
-                <button
-                  key={i}
-                  aria-pressed={(v.kit ?? 3) === i}
-                  onClick={() => update({ kit: i })}
-                >
-                  <span className="kit-colors">
-                    {paints[i].split(' ').map((c) => (
-                      <i key={c} style={{ background: c }} />
-                    ))}
-                  </span>
-                  {kits[i]}
-                </button>
-              ))}
-            </div>
-          )}
-          {status && <small role="status">{status}</small>}
-        </div>
-      )}
-      {selected && !supportsDriver(selected.key) ? (
-        <small>此模型保留原有座舱，无法添加车手</small>
-      ) : (
-        <>
-          {toggle('driver', '显示车手')}
-          {v.driver && (
-            <div className="ml-paints">
-              {(['helmet', 'suit'] as const).map((k, i) => (
-                <label key={k}>
-                  {i ? '赛车服' : '头盔'}
-                  <input
-                    type="color"
-                    value={v[k]}
-                    onChange={(e) => update({ [k]: e.target.value })}
-                  />
-                </label>
-              ))}
-            </div>
-          )}
-        </>
-      )}
+      <VehicleOptions value={v} models={models} status={status} update={update} />
       {toggle('closeUp', '跟车特写')}
       {toggle('dof', '近景虚化')}
       {toggle('marker', '远景车速标签')}
@@ -393,5 +283,134 @@ export function Appearance({
         {slider('opacity', '不透明度', 10, 100, 5, '%')}
       </fieldset>
     </div>
+  )
+}
+
+function lookControls(v: Look, models: Model[], update: (part: Partial<Look>) => void) {
+  const selected = models.find((m) => m.key === v.model)
+  function toggle(
+    k: 'align' | 'driver' | 'marker' | 'dof' | 'closeUp',
+    label: string,
+  ) {
+    return (
+      <div className="ml-title">
+        <b>{label}</b>
+        <button
+          role="switch"
+          aria-label={label}
+          aria-checked={v[k]}
+          onClick={() => update({ [k]: !v[k] })}
+        />
+      </div>
+    )
+  }
+  function options(
+    k: 'kart' | 'style' | 'effect' | 'smoothing',
+    values: readonly string[],
+  ) {
+    return (
+      <div className="ml-options">
+        {values.map((label) => (
+          <button
+            key={label}
+            aria-pressed={v[k] === label && !(k === 'kart' && selected)}
+            onClick={() =>
+              update(
+                k === 'kart'
+                  ? { kart: label as Look['kart'], model: '' }
+                  : { [k]: label },
+              )
+            }
+          >
+            {k === 'kart' && (
+              <img
+                className="kart-preview"
+                alt=""
+                src={
+                  label === '娱乐车'
+                    ? new URL('./rental.png', import.meta.url).href
+                    : new URL('./race.png', import.meta.url).href
+                }
+              />
+            )}
+            {label}
+          </button>
+        ))}
+      </div>
+    )
+  }
+  return { options, toggle, selected }
+}
+
+export function VehicleOptions({ value: v, models, status, update }: {
+  value: Look
+  models: Model[]
+  status?: string
+  update: (part: Partial<Look>) => void
+}) {
+  const { options, toggle, selected } = lookControls(v, models, update)
+  return (
+    <>
+      {options('kart', karts)}
+      {models.length > 0 && (
+        <div className="ml-lab">
+          <label>
+            车辆展厅
+            <select
+              aria-label="展厅车模"
+              value={selected?.key ?? ''}
+              onChange={(e) => update({ model: e.target.value })}
+            >
+              <option value="">使用上方简化车模</option>
+              {models.map((m) => (
+                <option key={m.key} value={m.key}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {selected?.key === 'mod' && (
+            <div className="ml-kits">
+              {[9, 0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
+                <button
+                  key={i}
+                  aria-pressed={(v.kit ?? 3) === i}
+                  onClick={() => update({ kit: i })}
+                >
+                  <span className="kit-colors">
+                    {paints[i].split(' ').map((c) => (
+                      <i key={c} style={{ background: c }} />
+                    ))}
+                  </span>
+                  {kits[i]}
+                </button>
+              ))}
+            </div>
+          )}
+          {status && <small role="status">{status}</small>}
+        </div>
+      )}
+      {selected && !supportsDriver(selected.key) ? (
+        <small>此模型保留原有座舱，无法添加车手</small>
+      ) : (
+        <>
+          {toggle('driver', '显示车手')}
+          {v.driver && (
+            <div className="ml-paints">
+              {(['helmet', 'suit'] as const).map((k, i) => (
+                <label key={k}>
+                  {i ? '赛车服' : '头盔'}
+                  <input
+                    type="color"
+                    value={v[k]}
+                    onChange={(e) => update({ [k]: e.target.value })}
+                  />
+                </label>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </>
   )
 }

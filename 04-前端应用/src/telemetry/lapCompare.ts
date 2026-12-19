@@ -51,3 +51,22 @@ export function replayEntry(laps: ComparableLap[], videoSec?: number) {
   const item = laps.find(l => l.videoStartSec <= videoSec && videoSec < l.videoEndSec)
   if (item) return { item, elapsed: videoSec - item.videoStartSec }
 }
+
+// 连播进度只计入可回放圈，保留每圈独立的视频起点，跳过未覆盖的间隙。
+export function replayTimeline(items: ComparableLap[]) {
+  let total = 0
+  const starts = items.map(({ lap }) => {
+    const start = total
+    total += lap.lapTime
+    return start
+  })
+  function at(seconds: number) {
+    if (!items.length) return
+    const time = Math.max(0, Math.min(seconds, total))
+    let index = starts.length - 1
+    while (index > 0 && starts[index] > time) index--
+    const elapsed = time === total ? items[index].lap.lapTime : time - starts[index]
+    return { index, elapsed }
+  }
+  return { starts, total, at }
+}

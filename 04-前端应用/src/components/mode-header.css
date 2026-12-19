@@ -1,0 +1,166 @@
+.rh-top {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  height: 60px;
+  flex: none;
+  /* 右侧出现滚动条时，在左侧预留等宽空间，保持模式栏按视口居中。 */
+  --edge: 16px;
+  padding: 0 var(--edge) 0 calc(var(--edge) + (100vw - 100%));
+  color: #f5f5f7;
+  background: #19191b;
+}
+.rh-top :is(.rh-context, .rh-tools, .rh-modes, button) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.rh-top .rh-context h1 {
+  font: italic 900 20px Arial;
+  letter-spacing: -1px;
+  margin-right: 6px;
+}
+.rh-context h1 span {
+  color: #55a9ff;
+}
+.rh-top .rh-tools {
+  justify-content: flex-end;
+}
+.rh-top button {
+  justify-content: center;
+  height: 32px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 7px;
+  background: #353538;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color .15s, color .15s;
+}
+.rh-top .rh-tools button {
+  flex: none;
+}
+.rh-top .rh-context > :last-child:not(h1) {
+  font-size: 14px;
+  font-weight: 600;
+  background: transparent;
+  border-left: 1px solid #434346;
+  border-radius: 0;
+  padding: 0 0 0 12px;
+  height: auto;
+}
+.rh-top .rh-context :is(span, button) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rh-top .rh-context button.version {
+  color: #babac2;
+  font-size: 12px;
+  font-weight: 500;
+}
+.rh-top .rh-context button:enabled:hover {
+  color: #69b5ff;
+}
+.rh-context button::after {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin: 0 3px 3px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.rh-context button.version::after {
+  content: none;
+}
+.rh-top .rh-tools button[aria-pressed="false"] {
+  background: #252528;
+  color: #a4a4ab;
+}
+.rh-top .rh-tools button[aria-expanded="true"],
+.rh-top .rh-tools button[aria-pressed="true"] {
+  background: #48484c;
+}
+.ml-studio .rh-top .rh-tools button[aria-pressed="true"] svg,
+.ml-studio .rh-top .rh-tools button[aria-expanded="true"] svg {
+  color: #69b5ff;
+}
+.rh-top .rh-modes {
+  padding: 3px;
+  gap: 2px;
+  background: #101012;
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1px #ffffff0a;
+}
+.rh-top .rh-modes button {
+  width: 96px;
+  height: 30px;
+  padding: 0;
+  color: #c1c1c6;
+  background: transparent;
+}
+.rh-top button:enabled:hover {
+  background: #414145;
+}
+.rh-top button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+.rh-top .rh-modes button[aria-current] {
+  color: white;
+  font-weight: 600;
+  background: #087aea;
+  box-shadow: inset 0 1px #ffffff26;
+  opacity: 1;
+}
+.rh-top button:focus-visible {
+  outline: 2px solid #58aaff;
+  outline-offset: 2px;
+}
+@media (max-width: 1160px) {
+  .rh-top { --edge: 12px; }
+  .rh-top .rh-tools { gap: 4px; }
+  .rh-top .rh-tools button { padding: 0 7px; }
+  .rh-top .rh-modes button { width: 82px; }
+}
+@media (min-width: 951px) and (max-width: 1050px) {
+  .duel .rh-top .rh-tools button { padding: 0 5px; }
+  .duel .rh-top .rh-tools svg { display: none; }
+}
+@media (max-width: 950px) {
+  .rh-top {
+    grid-template-columns: minmax(0, 1fr) auto;
+    height: auto;
+    padding-block: 10px;
+    gap: 8px;
+  }
+  .rh-top .rh-modes { grid-area: 1/1/2/-1; justify-self: center; }
+  .rh-top .rh-modes button { width: min(96px, 27vw); }
+  .rh-top .rh-context h1 { font-size: 17px; }
+}
+@media (max-width: 640px) {
+  .rh-top .rh-context:has(> span, > button:not(.version)) h1 { display: none; }
+  .rh-top .rh-context > :last-child:not(h1) { border: none; padding: 0; }
+  .rh-top .rh-tools button { font-size: 12px; padding: 0 6px; }
+  .rh-top .rh-context button.version { padding-left: 4px; }
+  .rh-top .rh-tools { flex-wrap: wrap; max-width: 72vw; }
+  .ml-studio .rh-top .rh-tools {
+    grid-column: 1 / -1;
+    max-width: none;
+    justify-content: flex-end;
+  }
+  .ml-studio .rh-top .rh-context { grid-column: 1 / -1; }
+}
+@media (max-width: 380px) {
+  .ml-studio .rh-top .rh-tools svg { display: none; }
+}
