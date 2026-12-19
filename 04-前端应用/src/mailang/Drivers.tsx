@@ -1,3 +1,5 @@
+import { selectMedia } from '../telemetry/media'
+import { pickerAccept } from '../components/pickerAccept'
 import { useEffect, useRef, useState } from 'react'
 import {
   parseTelemetryFile,
@@ -64,6 +66,19 @@ export function Drivers({
           }
         : zero,
     )
+  }
+  function pick(input: HTMLInputElement, kind: 'video' | 'log') {
+    const file = input.files?.[0]
+    if (!file) return
+    const selection = selectMedia([file])
+    if ('error' in selection || !selection[kind]) {
+      input.value = ''
+      if (kind === 'log') setLog(undefined)
+      else setVideo(undefined)
+      status(kind === 'log' ? '请选择 DLAP 或 VBO 日志' : '请选择视频文件')
+      return
+    }
+    pair(kind === 'video' ? file : video, kind === 'log' ? file : log)
   }
   function pair(nextVideo?: File, nextLog?: File) {
     setLog(nextLog)
@@ -188,16 +203,16 @@ export function Drivers({
                 GPS 日志
                 <input
                   type="file"
-                  accept=".dlap,.vbo"
-                  onChange={(e) => pair(video, e.target.files?.[0])}
+                  accept={pickerAccept('.dlap,.vbo')}
+                  onChange={(e) => pick(e.currentTarget, 'log')}
                 />
               </label>
               <label>
                 车载视频
                 <input
                   type="file"
-                  accept=".mp4,.mov"
-                  onChange={(e) => pair(e.target.files?.[0], log)}
+                  accept={pickerAccept('.mp4,.mov')}
+                  onChange={(e) => pick(e.currentTarget, 'video')}
                 />
               </label>
               <small>

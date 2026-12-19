@@ -1,3 +1,4 @@
+import { pickerAccept } from './pickerAccept'
 import type { Filmstrip } from './filmstrip'
 import type { LapInfo } from '../types'
 import { hasFinish, lapClock } from '../telemetry/session'
@@ -42,7 +43,7 @@ export default function LibraryPanel({
         ref={picker}
         type="file"
         multiple
-        accept={mediaTypes}
+        accept={pickerAccept(mediaTypes)}
         className="hidden"
         aria-label="视频和 GPS 日志"
         onChange={(e) => {

@@ -1,3 +1,4 @@
+import { pickerAccept } from '../src/components/pickerAccept'
 import { movieCamera } from '../src/mailang/movieCamera'
 import type { Run } from '../src/tracks/sessions'
 import { Vector3 } from 'three'
@@ -416,6 +417,14 @@ test('麦浪远端回头弯出口连续转向',()=>{
   for(let i=246;i<=255;i++){
     const [a,b,c]=mailangRoad.slice(i-1,i+2)
     assert.ok((b[0]-a[0])*(c[1]-b[1])>(b[1]-a[1])*(c[0]-b[0]))
+  }
+})
+test('手机和桌面模式 iPad 不限制系统文件选择器，电脑保留格式筛选', () => {
+  for (const types of ['.mp4,.mov,video/*,.dlap,.vbo', '.dlap,.vbo', '.mp4,.mov', '.json']) {
+    for (const userAgent of ['Linux; Android 14; OPPO', 'iPhone', 'iPad', 'Macintosh; Intel Mac OS X'])
+      assert.equal(pickerAccept(types, { userAgent, maxTouchPoints: 5 }), undefined)
+    for (const userAgent of ['Windows NT 10.0', 'Macintosh; Intel Mac OS X'])
+      assert.equal(pickerAccept(types, { userAgent, maxTouchPoints: 0 }), types)
   }
 })
 test('统一入口按文件类型识别，顺序无关，同类重复或混入未知文件时整批拒绝', () => {

@@ -1,3 +1,4 @@
+import { pickerAccept } from '../components/pickerAccept'
 import { ModeHeader } from '../components/ModeHeader'
 import { usePageTransition } from '../components/PageTransition'
 import { Library } from './Library'
@@ -792,7 +793,7 @@ export default function Studio({
                 {reading ? '读取中…' : '导入 GPS 日志'}
                 <input
                   type="file"
-                  accept=".dlap,.vbo"
+                  accept={pickerAccept('.dlap,.vbo')}
                   disabled={reading}
                   onChange={(e) => {
                     const file = e.target.files?.[0]

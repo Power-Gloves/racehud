@@ -1,3 +1,4 @@
+import { pickerAccept } from '../components/pickerAccept'
 import { lapClock } from '../telemetry/session'
 import { sectors } from '../tracks/sectors'
 import { useMemo, useState } from 'react'
@@ -57,6 +58,7 @@ export function Library({
   }
   async function add(file: File) {
     try {
+      if (!/\.json$/i.test(file.name)) throw Error('请选择 JSON 赛道文件')
       if (file.size > 500000) throw Error('请选择 500 KB 以内的赛道文件')
       const json = await file.text(),
         layout = readScene(json)
@@ -84,7 +86,7 @@ export function Library({
               {reading ? '读取中…' : '导入 GPS 日志'}
               <input
                 type="file"
-                accept=".dlap,.vbo"
+                accept={pickerAccept('.dlap,.vbo')}
                 disabled={reading}
                 onChange={(e) => {
                   const file = e.target.files?.[0]
@@ -108,7 +110,7 @@ export function Library({
             导入赛道 JSON
             <input
               type="file"
-              accept=".json"
+              accept={pickerAccept('.json')}
               disabled={reading}
               onChange={(e) => {
                 const file = e.target.files?.[0]
