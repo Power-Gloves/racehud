@@ -52,6 +52,8 @@ export function compileTrack(track: Track) {
         else grid.set(key, [seg])
       }
   }
+  // 内侧轮迹半径远小于中心线半径，按车速强推沿程会把出弯点判到草地。
+  const progressWeight = track.preferNearestEdge ? 0.025 : 0.55
   function match(points: readonly Position[]) {
     const matches: (Match | undefined)[] = []
     let previous: Match | undefined
@@ -90,7 +92,7 @@ export function compileTrack(track: Track) {
           ? Math.abs(wrap(arc - previous.s - expected, length))
           : 0
         if (error > Math.max(10, expected * 2 + 4)) continue
-        const score = range + 4 * (1 - heading) + error * 0.55
+        const score = range + 4 * (1 - heading) + error * progressWeight
         const distinct = best && Math.abs(wrap(arc - best.s, length)) > 10
         if (score < cost) {
           if (distinct) alternate = cost

@@ -6,6 +6,12 @@ export function buildKerbs(
   count: number,
   bend: number[],
   offset: (i: number, d: number, h: number) => T.Vector3,
+  profile?: ((i: number, side: number) => number) & {
+    transition?: (i: number, side: number) => boolean
+    inset?: (i: number, side: number) => number
+  },
+  paintColor = 0x128bdd,
+  blockLength?: number,
 ) {
   const pos: number[] = [],
     colors: number[] = []
@@ -35,7 +41,74 @@ export function buildKerbs(
     }
   }
   for (const side of [-1, 1]) {
-    const active = (i: number) => bend[(i + count) % count] * side > 0.16
+    const widths = bend.map((b, i) =>
+      profile ? profile(i, side) : Number(b * side > 0.16),
+    )
+    const active = (i: number) => widths[(i + count) % count] > 0
+    if (profile) {
+      // 赤鸢直道宽板的外侧有横槽，弯心窄板平滑隆起。与车轮共用三角面。
+      const ochre = new T.Color(0xba873d),
+        paint = new T.Color(paintColor),
+        white = new T.Color(0xf2f2e8)
+      const row = (i: number, t: number, w: number, rib: number) => {
+        const next = widths[(i + 1) % count]
+        const inset = profile.inset?.(w ? i : i + 1, side) ?? 0
+        const start = Math.max(0, w - inset)
+        const width = start + (Math.max(0, next - inset) - start) * t
+        const ramp = Math.min(1, width / 0.4)
+        const at = (f: number, h: number) => {
+          const edge = profile.inset ? 4.85 + inset : 4.79
+          const d = side * (edge + f * width),
+            y = 0.068 + ramp * h
+          return offset(i, d, y).lerp(offset(i + 1, d, y), t)
+        }
+        return [
+          at(0, 0),
+          at(0.17, 0.025),
+          at(0.24, 0.041 + rib),
+          at(0.94, 0.047 + rib),
+          at(1, 0),
+        ]
+      }
+      let distance = 0
+      for (let i = 0; i < count; i++) {
+        if (!active(i) && !active(i + 1)) {
+          distance = 0
+          continue
+        }
+        const block = blockLength
+          ? Math.floor(distance / blockLength)
+          : Math.floor(i / 4)
+        if (blockLength) {
+          const edge = side * 4.79
+          distance += offset(i, edge, 0).distanceTo(offset(i + 1, edge, 0))
+        }
+        const w = widths[i],
+          steps = w > 1 ? 4 : 1
+        let a = row(i, 0, w, 0)
+        for (let k = 1; k <= steps; k++) {
+          const b = row(i, k / steps, w, steps > 1 && k % 2 ? 0.012 : 0)
+          const tint = profile.transition?.(i, side)
+            ? ochre
+            : block % 2
+              ? paint
+              : white
+          for (let j = 0; j < 4; j++) {
+            const color = tint
+              .clone()
+              .multiplyScalar(
+                [0.88, 1, j === 2 && steps > 1 && k % 2 === 0 ? 0.72 : 1, 0.51][
+                  j
+                ],
+              )
+            triangle(a[j], b[j], b[j + 1], color)
+            triangle(a[j], b[j + 1], a[j + 1], color)
+          }
+          a = b
+        }
+      }
+      continue
+    }
     // 每块路肩两端略低，首尾收坡，外侧带倒角。
     function section(i: number) {
       const ramp =

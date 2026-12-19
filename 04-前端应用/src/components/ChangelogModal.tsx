@@ -447,6 +447,16 @@ function History({ onClose }: Pick<Props, 'onClose'>) {
                     查看图文教程与示例日志 ↗
                   </a>
                 )}
+                {!i && (
+                  <a
+                    className="inline-block mt-3 ml-4 text-blue-300 hover:underline"
+                    href="./karts/credits.txt"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    车模与授权 ↗
+                  </a>
+                )}
               </article>
             ),
           )}

@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react'
 import { readScene, type SceneEntry, persist } from '../tracks/library'
 import type { Layout } from '../tracks/sessions'
 import { MiniMap } from './Instruments'
+import { isChiyuan } from '../tracks/chiyuan'
 import './library.css'
 export function Library({
   picking,
@@ -45,7 +46,7 @@ export function Library({
         entries,
         selection ??
           (entries.some((e) => e.layout === active) ||
-          active?.track.id === 'mailang'
+          (active && layouts.includes(active) && !list.some((e) => e.layout === active))
             ? active
             : undefined),
       )
@@ -120,12 +121,15 @@ export function Library({
         {onLog && error && <output>{error}</output>}
         <div className="track-list">
           {layouts.map((l, i) => {
+            const grouped = isChiyuan(l.track)
+            if (grouped && l.track.id !== (active && isChiyuan(active.track) ? active.track.id : 'chiyuan-02')) return null
+            const name = grouped ? '赤鸢赛车场' : l.track.name
             const item = list.find((e) => e.layout === l)
             return (
               <div className="track-row" key={l.track.id}>
                 <button
                   className="track-choice"
-                  aria-label={l.track.name}
+                  aria-label={name}
                   disabled={reading}
                   aria-pressed={l === active}
                   onClick={() => {
@@ -136,12 +140,13 @@ export function Library({
                   <span className="track-art"><MiniMap track={l.track} /></span>
                   <span>
                     <span className="track-origin" title={`版本 v${l.track.version}`}>
-                      {item ? '本地' : '内置'} · {l.track.layout === 'main' ? '主赛道' : l.track.layout}
+                      {item ? '本地' : '内置'} · {grouped ? '4 种布局' : l.track.layout === 'main' ? '主赛道' : l.track.layout}
                     </span>
-                    <strong>{l.track.name}</strong>
+                    <strong>{name}</strong>
                     <small>
-                      {l.track.direction === 'forward' ? '正向' : '反向'} ·{' '}
-                      {l.length.toFixed(0)} m · 约 {bends[i]} 弯
+                      {grouped && !hasGps ? '01 / 02 / 03 / 04' : (
+                        <>{grouped ? l.track.name.slice(-2) : l.track.direction === 'forward' ? '正向' : '反向'} · {l.length.toFixed(0)} m · 约 {bends[i]} 弯</>
+                      )}
                     </small>
                   </span>
                   <span className="track-enter">

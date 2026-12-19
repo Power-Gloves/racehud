@@ -294,7 +294,9 @@ function Player({
         align: false,
         color,
         kit: i ? 6 : 3,
-        model: models.some((m) => m.key === 'mod') ? 'mod' : look.model,
+        model: models.some((m) => m.key === look.model)
+          ? look.model
+          : models.find((m) => m.key === 'mod')?.key,
         kart: '竞技车',
         suit: i ? '#8e3515' : '#164c9a',
         helmet: i ? '#ff7621' : '#218cff',

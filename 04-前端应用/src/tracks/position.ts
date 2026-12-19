@@ -1,11 +1,12 @@
 import { valid, type Frame, type Point } from './coordinates'
 import type { Sample } from '../types'
+export type Translation = Point & { at?: (sampleTime: number) => Point }
 export interface Device {
   vehicleId: string
   deviceId: string
   // 独立标定得到的修正量。天线相对车体参考点，单位米。
   antenna?: { forward: number; right: number }
-  translation?: Point
+  translation?: Translation
   clock?: { epochMs: number; offsetMs: number; driftPpm: number }
 }
 export interface Position extends Point {
@@ -82,8 +83,9 @@ export function locate(
       split++
       p.quality = 'uncertain'
     }
-    let x = p.x + (translation?.x ?? 0),
-      y = p.y + (translation?.y ?? 0)
+    const shift = translation?.at?.(p.t) ?? translation
+    let x = p.x + (shift?.x ?? 0),
+      y = p.y + (shift?.y ?? 0)
     if (antenna) {
       const start =
         a && a.segment === p.segment && distance(a, p) <= limit(a, p) ? a : p

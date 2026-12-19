@@ -525,9 +525,6 @@
 .ml-kits button:first-child {
   grid-column: span 3;
 }
-.ml-lab a {
-  color: #7bdac8;
-}
 
 .ml-appearance {
   backdrop-filter: blur(25px);

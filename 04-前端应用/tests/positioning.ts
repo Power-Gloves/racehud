@@ -182,6 +182,19 @@ test('双车跨过赛道原点后按同一沿程比较，交换车序后秒差�
     gap: 0,
   })
 })
+test('终点插值投在同一顶点时保留过线时间，拒绝停滞和倒退', () => {
+  const { lap, pts, matches } = fixture(400)
+  const withTail = (ms: number, ds: number) =>
+    progress(
+      { ...lap, endT: lap.endT + ms, lapTime: lap.lapTime + ms / 1000 },
+      40,
+      [...pts, { ...pts[10], t: lap.endT + ms }],
+      [...matches, { ...matches[10], s: matches[10].s + ds }],
+    )
+  assert.equal(withTail(10, 0)?.timeAt(40), 4.01)
+  assert.ok(!withTail(100, 0))
+  assert.ok(!withTail(10, -0.1))
+})
 test('计时线不一致、断采、歧义和时间倒退均不得参与双车同步', () => {
   const { lap, pts, matches, axis } = fixture(400)
   assert.ok(!sameGate(axis, { ...axis, origin: 20 }))
@@ -206,6 +219,7 @@ test('计时线不一致、断采、歧义和时间倒退均不得参与双车�
 })
 import { readScene, extent } from '../src/tracks/library'
 import {
+  device,
   validRuns,
   driverLaps,
   zero,
@@ -217,6 +231,199 @@ import {
 import { race, passes } from '../src/tracks/race'
 import { sectors, review } from '../src/tracks/sectors'
 import { catalog } from '../src/tracks/catalog'
+import { chiyuan, branchMatch } from '../src/tracks/chiyuan'
+import { sessionTranslation } from '../src/mailang/chiyuanCalibration'
+test('赤鸢航拍宽度与校正隔离', () => {
+  for (const layout of catalog) {
+    assert.equal(sessionTranslation([], layout), undefined)
+    if (!chiyuan.includes(layout.track)) continue
+    const road = layout.track.sections
+    assert.ok(Math.abs(road[0].left + road[0].right - 10.4) < 0.01)
+    const diagonal = road.filter(
+      (p) => Math.abs(p.x - 64) < 4 && Math.abs(p.y - 32) < 4,
+    )
+    assert.ok(diagonal.length > 5)
+    for (const p of diagonal) assert.ok(Math.abs(p.left + p.right - 8.8) < 0.02)
+    // 日间航拍回程直道，按法向还原两侧边界。只测总宽度无法检出整条路横移。
+    for (const [u, top, bottom] of [
+      [800, 557.75, 601],
+      [850, 561.75, 604.5],
+      [900, 565.5, 608.25],
+    ]) {
+      const p = road.find((s) => Math.abs(s.x * 5 + 570 - u) < 1.1 && s.y > 50)
+      assert.ok(p)
+      const v = p.y * 5 + 300
+      const scale = 5 * Math.hypot(1, 0.075)
+      assert.ok(Math.abs(v - p.right * scale - top) < 0.75)
+      assert.ok(Math.abs(v + p.left * scale - bottom) < 0.75)
+    }
+    for (const [v, left, right] of [
+      [300, 376.75, 424.75],
+      [330, 362.25, 410.75],
+      [350, 353, 401.25],
+    ]) {
+      const p = road.find(
+        (s) => Math.abs(s.y * 5 + 300 - v) < 1 && Math.abs(s.x + 36) < 7,
+      )
+      assert.ok(p)
+      const u = p.x * 5 + 570
+      const scale = 5 * Math.hypot(1, 0.47)
+      assert.ok(Math.abs(u - p.left * scale - left) < 1)
+      assert.ok(Math.abs(u + p.right * scale - right) < 1)
+    }
+  }
+})
+import { shoulders } from '../src/mailang/chiyuan'
+test('赤鸢只修正跨路段一致的整圈漂移，局部压肩和重分圈保留场次值', () => {
+  const track = chiyuan[1]
+  const road = track.sections,
+    n = road.length
+  const width = shoulders(track)
+  const layout = {
+    ...compileTrack(track),
+    match(points: ReturnType<typeof locate>['points']) {
+      const lap = Math.floor(points[0].t / 16000) + 1
+      return points.map((_, bin) => {
+        const i = Math.round(((bin + 0.5) * n) / 160)
+        const a = road[i - 1],
+          b = road[i + 1]
+        const dx = b.x - a.x,
+          dy = b.y - a.y
+        const drift = lap === 6 || (lap === 5 && bin < 40)
+        const offset = ((drift ? -1 : 0) * dy + 1.4 * dx) / Math.hypot(dx, dy)
+        const edge = width(i, 1) * 0.5 - 0.55 + offset
+        return {
+          s: (layout.length * (bin + 0.5)) / 160,
+          d: road[i].left + edge,
+          edge,
+          status: 'inside' as const,
+        }
+      })
+    },
+  }
+  const log = Array.from({ length: 960 }, (_, i) => ({
+    ...sample(0, 0, i * 100),
+    ...track.frame.origin,
+    lapNum: 1 + Math.floor(i / 160),
+  }))
+  const lap = {
+    ...fixture(400).lap,
+    lapNum: 6,
+    startT: 80000,
+    endT: 96000,
+    lapTime: 16,
+  }
+  const base = sessionTranslation(log, layout)!
+  assert.ok(base)
+  assert.ok(sessionTranslation(log, layout, lap)!.x > base.x + 0.6)
+  assert.equal(sessionTranslation(log, layout, { ...lap, startT: 81000 }), base)
+  assert.equal(
+    sessionTranslation(log, layout, {
+      ...lap,
+      lapNum: 5,
+      startT: 64000,
+      endT: 80000,
+    }),
+    base,
+  )
+  assert.equal(sessionTranslation(log, catalog[0], lap), undefined)
+})
+test('赤鸢缓慢漂移按采样时钟校正，不改原始数据，断采和手动标定优先', () => {
+  const track = chiyuan[1],
+    road = track.sections,
+    n = road.length
+  const width = shoulders(track)
+  const compiled = compileTrack(track)
+  const layout = {
+    ...compiled,
+    match(points: ReturnType<typeof locate>['points']) {
+      const moving = points[0].t === 160000
+      return points.map((_, bin) => {
+        const i = Math.round(((bin + 0.5) * n) / 160)
+        const a = road[i - 1],
+          b = road[i + 1]
+        const dx = b.x - a.x,
+          dy = b.y - a.y
+        const y = moving ? 0.1 + (1.6 * bin) / 159 : 2.2
+        const edge = width(i, 1) * 0.5 - 0.55 + (y * dx) / Math.hypot(dx, dy)
+        return {
+          s: (compiled.length * (bin + 0.5)) / 160,
+          d: road[i].left + edge,
+          edge,
+          status: 'inside' as const,
+        }
+      })
+    },
+  }
+  const samples = Array.from({ length: 960 }, (_, i) => ({
+    ...sample(0, 0, i * 500),
+    ...track.frame.origin,
+    lapNum: 1 + Math.floor(i / 160),
+  }))
+  const lap = {
+    ...fixture(400).lap,
+    lapNum: 3,
+    startT: 160000,
+    endT: 239500,
+    lapTime: 79.5,
+  }
+  const driver = { ...zero, samples, id: 'drift', name: 'drift', duration: 480 }
+  const original = JSON.stringify(samples)
+  const auto = device(driver, layout, lap)
+  const at = auto.translation.at
+  assert.ok(at)
+  assert.ok(Math.abs(at(lap.startT).y - 0.1) < 0.25)
+  assert.ok(Math.abs(at(lap.endT).y - 1.7) < 0.25)
+  const subset = samples.slice(320, 480)
+  const corrected = locate(subset, track.frame, auto).points
+  const raw = locate(subset, track.frame, defaultDevice).points
+  corrected.forEach((p, i) => {
+    assert.equal(p.t, raw[i].t)
+    assert.equal(p.y, raw[i].y + at(p.t).y)
+  })
+  assert.equal(JSON.stringify(samples), original)
+  assert.equal(device(driver, layout).translation.at, undefined)
+  assert.deepEqual(device({ ...driver, x: 1 }, layout, lap).translation, {
+    x: 1,
+    y: 0,
+  })
+  const gap = samples.map((p, i) => (i === 400 ? { ...p, t: p.t + 100 } : p))
+  assert.equal(sessionTranslation(gap, layout, lap)?.at, undefined)
+})
+test('赤鸢四布局保留直道缺口、计时线连续宽板和错位斜道板', () => {
+  for (const track of chiyuan) {
+    const w = shoulders(track)
+    const sample = (u: number, v: number, side: number) => {
+      const distance = (p: { x: number; y: number }) =>
+        Math.hypot(p.x * 5 + 570 - u, p.y * 5 + 300 - v)
+      const i = track.sections.reduce(
+        (best, p, j, road) => (distance(p) < distance(road[best]) ? j : best),
+        0,
+      )
+      return w(i, side)
+    }
+    for (const side of [-1, 1]) {
+      assert.ok(sample(410, 117, side) > 2)
+      assert.equal(sample(600, 132, side), 0)
+      assert.ok(sample(394, 317, side) > 1.5)
+    }
+    assert.ok(w(0, 1) > 2)
+    assert.equal(w(0, 1), w(track.sections.length - 1, 1))
+    assert.ok(sample(360, 389, 1) > 1.5)
+    assert.equal(sample(360, 389, -1), 0)
+    assert.ok(sample(386.5, 330, -1) > 1.85)
+    assert.ok(sample(419.5, 260, -1) > 1.85)
+    assert.equal(sample(368.5, 368, -1), 0)
+    assert.ok(sample(999, 536, -1) < 1 && sample(999, 536, -1) > 0.8)
+    assert.ok(sample(999, 536, 1) > 1.8)
+    if (track === chiyuan[2] || track === chiyuan[3]) {
+      const apex = sample(660, 340, -1)
+      const exit = sample(672, 356, -1)
+      assert.ok(apex > 1 && exit > 0 && exit < apex)
+      assert.equal(sample(680, 372, -1), 0)
+    }
+  }
+})
 const demo = {
   format: 'racehud-track-1',
   id: 'fixture',
@@ -233,6 +440,222 @@ const demo = {
     4,
   ]),
 }
+test('赤鸢四种布局分别通过两个分岔，公共直道不触发识别', () => {
+  for (const track of chiyuan) {
+    const section = track.sections
+    assert.equal(branchMatch(track, section.slice(0, 30)), false)
+    assert.deepEqual(
+      chiyuan.filter((t) => branchMatch(t, section.slice())),
+      [track],
+    )
+    for (const [i, a] of section.entries()) {
+      const b = section[(i + 1) % section.length]
+      assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < 0.5)
+      assert.ok(a.left >= 4 && a.right >= 4)
+    }
+    assert.throws(() => readScene(JSON.stringify({ ...demo, id: track.id })))
+  }
+})
+import { supermali, maliKerb } from '../src/tracks/supermali'
+test('超级马力多段一致漂移平滑校正，独立走线与手动定位保留', () => {
+  const layout = catalog.find((l) => l.track === supermali)!
+  const road = supermali.sections
+  const origin = supermali.frame.origin
+  const east = supermali.frame.project({ ...origin, lng: origin.lng + 1 }).x
+  const south = supermali.frame.project({ ...origin, lat: origin.lat - 1 }).y
+  const samples = Array.from({ length: 6 * 584 }, (_, i) => {
+    const lapNum = 1 + Math.floor(i / 584)
+    const j = i % 584
+    const p = road[j * 4]
+    // 第三圈前半段持续漂移，第四圈只改变一个弯的走线。
+    const drift =
+      lapNum === 3
+        ? Math.min(1, Math.max(0, (332 - j) / 80))
+        : Number(lapNum === 4 && j > 100 && j < 145)
+    return {
+      ...sample(
+        origin.lng + (p.x - 0.45 * drift) / east,
+        origin.lat - (p.y + 0.75 * drift) / south,
+        i * 100,
+      ),
+      lapNum,
+      speed: 57,
+    }
+  })
+  const lap = (n: number) => ({
+    ...fixture(400).lap,
+    lapNum: n,
+    startT: (n - 1) * 58400,
+    endT: n * 58400,
+    lapTime: 58.4,
+  })
+  const driver = { ...zero, samples, id: 'test', name: 'test', duration: 350.4 }
+  const { at } = device(driver, layout, lap(3)).translation
+  assert.ok(at)
+  const start = lap(3).startT
+  assert.ok(Math.abs(at(start).x - 0.45) < 0.15)
+  assert.ok(Math.abs(at(start).y + 0.75) < 0.15)
+  assert.ok(Math.abs(at(lap(3).endT).y) < 0.05)
+  for (let t = start; t < lap(3).endT; t += 100) {
+    const a = at(t),
+      b = at(t + 100)
+    assert.ok(Math.hypot(b.x - a.x, b.y - a.y) <= 0.006)
+  }
+  assert.equal(device(driver, layout, lap(4)).translation.at, undefined)
+  assert.equal(device(driver, layout).translation.at, undefined)
+  assert.equal(
+    device({ ...driver, x: 1 }, layout, lap(3)).translation.at,
+    undefined,
+  )
+  assert.equal(
+    sessionTranslation(samples.slice(0, 4 * 584), layout, lap(3))?.at,
+    undefined,
+  )
+  const gap = samples.filter((p) => p.t < start + 5000 || p.t > start + 6000)
+  assert.equal(sessionTranslation(gap, layout, lap(3))?.at, undefined)
+})
+test('超级马力主线、路肩及发车直道与航拍标注一致', () => {
+  const layout = catalog.find((l) => l.track === supermali)!
+  assert.ok(layout.length > 930 && layout.length < 938)
+  assert.throws(() => readScene(JSON.stringify({ ...demo, id: supermali.id })))
+  const road = supermali.sections
+  const index = (s: number) => Math.round((s * road.length) / layout.length)
+  const widths = road.map((p) => p.left + p.right)
+  assert.ok(Math.abs(widths[0] - 9.2) < 0.1)
+  assert.ok(widths[index(863)] > 11.5)
+  // 红白板和黄色铺装分开。外侧板在出弯处收窄，中央黄区之后留白。
+  assert.ok(maliKerb(index(436), 1) > 1.15)
+  assert.ok(Math.abs(maliKerb(index(462), 1) - 0.72) < 0.01)
+  assert.equal(maliKerb(index(204), -1), 0)
+  assert.ok(maliKerb(index(212), -1) > 1)
+  assert.ok(maliKerb(index(217), -1) > 1.5)
+  assert.ok(Math.abs(maliKerb.inset(index(217), -1) - 0.31) < 0.01)
+  assert.equal(maliKerb.inset(index(194), 1), 0)
+  assert.ok(maliKerb(index(703), 1) > 1.8)
+  assert.ok(maliKerb(index(692), 1) < 0.6)
+  assert.ok(maliKerb(index(504), 1) > 1.2)
+  assert.equal(maliKerb(index(528), 1), 0)
+  assert.equal(maliKerb(index(763), 1), 0)
+  assert.ok(road[1].y < road[0].y)
+  for (const [s, side] of [
+    [60, 1],
+    [195, 1],
+    [220, -1],
+    [410, -1],
+    [495, -1],
+    [610, 1],
+    [700, 1],
+    [825, -1],
+    [863, 1],
+  ]) {
+    assert.ok(maliKerb(index(s), side) > 0.6)
+    assert.equal(maliKerb(index(s), -side), 0)
+  }
+  // 沿程正向检查两侧外沿，紧弯处不允许三角面反折。
+  for (const side of [1, -1]) {
+    const outer = road.map((p, i) => {
+      const a = road[(i + road.length - 1) % road.length],
+        b = road[(i + 1) % road.length]
+      const dx = b.x - a.x,
+        dy = b.y - a.y
+      const w =
+        (side * ((side > 0 ? p.left : p.right) + maliKerb(i, side) - 0.06)) /
+        Math.hypot(dx, dy)
+      return { x: p.x + dy * w, y: p.y - dx * w }
+    })
+    road.forEach((a, i) => {
+      const j = (i + 1) % road.length,
+        b = road[j]
+      assert.ok(
+        (outer[j].x - outer[i].x) * (b.x - a.x) +
+          (outer[j].y - outer[i].y) * (b.y - a.y) >
+          0,
+        '路肩反折 ' + i,
+      )
+    })
+  }
+})
+test('超级马力回头弯两侧沥青边缘无局部尖折', () => {
+  const road = supermali.sections
+  const n = road.length
+  for (const side of [1, -1]) {
+    const edge = road.map((p, i) => {
+      const a = road[(i + n - 1) % n]
+      const b = road[(i + 1) % n]
+      const dx = b.x - a.x,
+        dy = b.y - a.y
+      const d = (side > 0 ? p.left : -p.right) / Math.hypot(dx, dy)
+      return { x: p.x + dy * d, y: p.y - dx * d }
+    })
+    // 用前后各约 1.6 米的断面求三点外接圆曲率，避免将细小的网格误差放大。
+    for (const [i, p] of edge.entries()) {
+      const a = edge[(i + n - 4) % n],
+        b = edge[(i + 4) % n]
+      const ax = a.x - p.x,
+        ay = a.y - p.y
+      const bx = b.x - p.x,
+        by = b.y - p.y
+      const curvature =
+        (2 * Math.abs(ax * by - ay * bx)) /
+        (Math.hypot(ax, ay) * Math.hypot(bx, by) * Math.hypot(bx - ax, by - ay))
+      assert.ok(curvature < 0.44, '边线曲率异常 ' + i)
+    }
+  }
+})
+test('超级马力直道两侧边线保持笔直，路肩不挤占路宽', () => {
+  const { length } = catalog.find((l) => l.track === supermali)!
+  const road = supermali.sections
+  const index = (s: number) => Math.round((s * road.length) / length)
+  for (const [start, end] of [
+    [83, 112],
+    [161, 171],
+    [298, 307],
+    [346, 395],
+    [729, 748],
+    [786, 842],
+    [895, length + 39],
+  ]) {
+    const at = (i: number) => road[i % road.length]
+    const first = at(index(start))
+    const last = at(index(end))
+    const dx = last.x - first.x
+    const dy = last.y - first.y
+    for (let i = index(start); i <= index(end); i++) {
+      const p = at(i)
+      const shift =
+        ((p.x - first.x) * dy - (p.y - first.y) * dx) / Math.hypot(dx, dy)
+      assert.ok(Math.abs(shift + p.left - first.left) < 0.01, '左边线 ' + i)
+      assert.ok(Math.abs(shift - p.right + first.right) < 0.01, '右边线 ' + i)
+    }
+  }
+})
+test('超级马力长时间等候后识别计时圈，片段不冒充完整布局', () => {
+  const { lat, lng } = supermali.frame.origin
+  const run = supermali.sections
+    .filter((_, i) => i % 4 === 0)
+    .map((p, i) => ({
+      ...sample(lng + p.x / 91500, lat - p.y / 110940, 60000 + i * 100),
+      lapNum: 1,
+      speed: 57,
+    }))
+  const wait = Array.from({ length: 500 }, (_, i) => ({
+    ...sample(lng + 0.001, lat, i * 100),
+    lapNum: 0,
+  }))
+  assert.equal(identify([...wait, ...run])?.track, supermali)
+  assert.equal(identify([...wait, ...run.slice(0, 120)]), undefined)
+  assert.equal(
+    identify(
+      run
+        .slice()
+        .reverse()
+        .map((s, i) => ({ ...s, t: i * 100 })),
+    ),
+    undefined,
+  )
+  assert.equal(sessionTranslation(run, compileTrack(supermali)), undefined)
+})
+
 const custom = readScene(JSON.stringify(demo))
 const start = 1700000000000
 const make = (id: string, step: number, clock = 0): Driver => ({
@@ -328,6 +751,13 @@ test('分段覆盖整圈，损失之和还原圈速差，理论成绩按车手�
   assert.ok(Math.abs(data.theory[1] - 43.2) < 0.001)
 })
 const grid = (...all: Run[][]) => all.map((runs) => ({ runs, first: 0 }))
+test('连续比赛使用场次轨迹，不把单圈平移带到下一次过线', () => {
+  const first = { ...aRuns[0], racePath: aRuns[0].path, path: bRuns[0].path }
+  const r = race(grid([first], bRuns))
+  assert.ok(r.duration)
+  assert.equal(r.state(0)[0].run.path, aRuns[0].path)
+  assert.equal(first.path, bRuns[0].path)
+})
 test('多车只在共同 UTC 时段回放，跨圈排名连续，拒绝错日及缺少时间基准', () => {
   const r = race(grid(aRuns, bRuns, cRuns))
   assert.ok(r.duration)

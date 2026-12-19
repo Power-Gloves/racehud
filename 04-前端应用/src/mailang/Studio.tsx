@@ -7,18 +7,22 @@ import type { Sample } from '../types'
 import { registerLaps } from './registration'
 import { Icon, MiniMap, GPlot } from './Instruments'
 import { kits, type Model } from './showroom'
+import builtInModels from './karts.json'
 import { Appearance, useLook } from './Appearance'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ComparableLap } from '../telemetry/lapCompare'
-import { getComparableLaps } from '../telemetry/lapCompare'
+import { getComparableLaps, replayEntry } from '../telemetry/lapCompare'
 import { deriveLaps, interpolateSampleAt } from '../telemetry/laps'
 import { parseDlap } from '../telemetry/dlap'
 import { createTrack, type Mode } from './scene'
 import { identify, catalog } from '../tracks/catalog'
+import { isChiyuan } from '../tracks/chiyuan'
+import { sessionTranslation } from './chiyuanCalibration'
 import { prepareReplay } from './replay'
 import './studio.css'
 
 type Props = {
+  initialVideoSec?: number
   onLog?: (file: File) => Promise<void>
   logError?: string | null
   samples?: Sample[]
@@ -27,7 +31,7 @@ type Props = {
   useTrackGate?: boolean
   laps: ComparableLap[]
   url?: string
-  onClose: () => void
+  onClose: (videoSec?: number) => void
 }
 const clock = (s: number) =>
   Math.floor(Math.round(s * 1000) / 60000) +
@@ -131,6 +135,7 @@ function Graph({
 }
 
 export default function Studio({
+  initialVideoSec,
   onLog,
   logError,
   samples,
@@ -154,7 +159,8 @@ export default function Studio({
     [list],
   )
   const allowed = useMemo(
-    () => (preferred ? [preferred] : layouts),
+    () => !preferred ? layouts : isChiyuan(preferred.track)
+      ? layouts.filter(l => isChiyuan(l.track)) : [preferred],
     [preferred, layouts],
   )
   const [dual, setDual] = useState(false)
@@ -164,7 +170,7 @@ export default function Studio({
   const [focus, setFocus] = useState(false)
   const [muted, setMuted] = useState(false)
   const [look, setLook] = useLook()
-  const [models, setModels] = useState<Model[]>([])
+  const [models, setModels] = useState<Model[]>(builtInModels)
   const [modelStatus, setModelStatus] = useState('')
   useEffect(() => {
     if (location.host !== '127.0.0.1:5186') return
@@ -172,7 +178,11 @@ export default function Studio({
     fetch('/__mailang/catalog', { signal: ctl.signal })
       .then((r) => r.json())
       .then((list) => {
-        if (Array.isArray(list) && !ctl.signal.aborted) setModels(list)
+        if (!Array.isArray(list) || ctl.signal.aborted) return
+        const extra = list
+          .filter((m: Model) => !builtInModels.some((b) => b.key === m.key))
+          .map((m: Model) => ({ ...m, local: true }))
+        setModels([...extra, ...builtInModels])
       })
       .catch(() => {})
     return () => ctl.abort()
@@ -184,8 +194,10 @@ export default function Studio({
   const [demoRelative, setDemoRelative] = useState(false)
   const [rawDemo, setRawDemo] = useState<Sample[]>()
   const [demo, setDemo] = useState<ComparableLap[]>()
-  const [selected, choose] = useState<number>(),
-    [elapsed, setTime] = useState(0)
+  const [entry] = useState(() => replayEntry(laps, initialVideoSec))
+  const [selected, choose] = useState<number | undefined>(entry?.item.lap.lapNum),
+    [elapsed, setTime] = useState(entry?.elapsed ?? 0)
+  const previousItem = useRef<ComparableLap>()
   const [playing, setPlaying] = useState(false),
     [rate, setRate] = useState(1)
   const local =
@@ -238,7 +250,7 @@ export default function Studio({
       item
         ? identify(
             item.samples,
-            allowed,
+            preferred && !item.lap.lapNum ? [preferred] : allowed,
             undefined,
             !!preferred && !item.lap.lapNum,
           )
@@ -282,10 +294,18 @@ export default function Studio({
         : undefined,
     [item, items, legacy, look.align],
   )
+  const translation = useMemo(
+    () => layout && samples ? sessionTranslation(samples, layout, item?.lap) : undefined,
+    [layout, samples, item],
+  )
   const replay = useMemo(
     () =>
-      item && layout ? prepareReplay(item.samples, layout, shift) : undefined,
-    [item, layout, shift],
+      item && layout
+        ? prepareReplay(item.samples, layout, shift,
+            translation ? { deviceId: 'gps', vehicleId: 'primary', translation } : undefined,
+          )
+        : undefined,
+    [item, layout, shift, translation],
   )
   const path = useMemo(
     () => replay?.path(look.smoothing),
@@ -310,7 +330,7 @@ export default function Studio({
       if (e.key === 'Escape') {
         if (dual) setDual(false)
         else if (openRef.current) setSettingsOpen(false)
-        else onClose()
+        else onClose(video.current?.currentTime)
       }
     }
     window.addEventListener('keydown', escape)
@@ -344,7 +364,9 @@ export default function Studio({
     if (!v || !item) return
     v.pause()
     v.playbackRate = rate
-    seek(0)
+    const resume = previousItem.current === item || (!previousItem.current && item === entry?.item)
+    previousItem.current = item
+    seek(resume ? elapsed / duration : 0)
     let id = 0
     function tick() {
       if (!v) return
@@ -402,6 +424,22 @@ export default function Studio({
     if (elapsed >= duration - 0.001) seek(0)
     v.play().catch(() => setError('无法播放，请检查视频编码。'))
   }
+  const playback = useRef(toggle)
+  useEffect(() => { playback.current = toggle })
+  useEffect(() => {
+    if (!item || dual || library || settingsOpen) return
+    function space(e: KeyboardEvent) {
+      if (e.code !== 'Space' || e.defaultPrevented || e.isComposing ||
+          e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return
+      const el = e.target
+      if (el instanceof HTMLElement && (el.isContentEditable ||
+          el.closest('select, textarea, input:not([type="range"]), [role="textbox"]'))) return
+      e.preventDefault()
+      if (!e.repeat) playback.current()
+    }
+    window.addEventListener('keydown', space)
+    return () => window.removeEventListener('keydown', space)
+  }, [item, dual, library, settingsOpen])
   function changeRate(n: number) {
     setRate(n)
     if (video.current) video.current.playbackRate = n
@@ -424,7 +462,7 @@ export default function Studio({
         setFocus(false)
         choose(undefined)
       }}
-      close={picking ? onClose : () => open(false)}
+      close={picking ? () => onClose() : () => open(false)}
     />
   )
   if (picking)
@@ -480,7 +518,7 @@ export default function Studio({
     >
       <header className="ml-bar">
         <div>
-          <button aria-label="返回工作台" title="返回工作台" onClick={onClose}>
+          <button aria-label="返回工作台" title="返回工作台" onClick={() => onClose(video.current?.currentTime)}>
             <Icon name="back" />
           </button>
           <h1>{layout?.track.name ?? '未匹配赛道'}</h1>
@@ -738,7 +776,17 @@ export default function Studio({
           ) : onLog && !local ? (
             <div className="rh-gps">
               <strong>{layout?.track.name}</strong>
-              <small>选择这个场地的日志开始复盘</small>
+              {layout && isChiyuan(layout.track) ? (
+                <>
+                  <div className="ml-options" role="group" aria-label="赤鸢布局">
+                    {allowed.map(l => (
+                      <button key={l.track.id} aria-pressed={layout === l}
+                        onClick={() => prefer(l)}>{l.track.id.slice(-2)}</button>
+                    ))}
+                  </div>
+                  <span>{layout.track.layout} · {layout.length.toFixed(0)} m</span>
+                </>
+              ) : <small>选择这个场地的日志开始复盘</small>}
               <label className="track-upload">
                 {reading ? '读取中…' : '导入 GPS 日志'}
                 <input
@@ -776,6 +824,8 @@ export default function Studio({
                 </button>
                 <button
                   className="ml-play"
+                  aria-keyshortcuts="Space"
+                  title={playing ? '暂停（空格）' : '播放（空格）'}
                   aria-label={playing ? '暂停' : '播放'}
                   onClick={toggle}
                 >

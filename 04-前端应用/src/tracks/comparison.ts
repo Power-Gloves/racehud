@@ -52,8 +52,14 @@ export function progress(
     }
     const time = (p.t - lap.startT) / 1000
     if (i && s <= knots[knots.length - 1].distance) {
-      if (time - knots[knots.length - 1].time > 0.5 || i === points.length - 1)
-        return
+      const last = knots[knots.length - 1]
+      if (time - last.time > 0.5) return
+      if (i === points.length - 1) {
+        // 插值的终点与前一采样可能投到同一断面顶点。仅合并极短的重复点，保留准确过线时间。
+        if (s !== last.distance || p.t - lap.startT - last.time * 1000 > 50)
+          return
+        last.time = time
+      }
       continue
     }
     knots.push({ time, distance: s })

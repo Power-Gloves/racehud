@@ -235,7 +235,7 @@ export function Appearance({
       {models.length > 0 && (
         <div className="ml-lab">
           <label>
-            本机展厅
+            车辆展厅
             <select
               aria-label="展厅车模"
               value={selected?.key ?? ''}
@@ -266,18 +266,6 @@ export function Appearance({
                 </button>
               ))}
             </div>
-          )}
-          {selected && (
-            <small>
-              {selected.url ? (
-                <a href={selected.url} target="_blank" rel="noreferrer">
-                  {selected.by} ↗
-                </a>
-              ) : (
-                selected.by
-              )}{' '}
-              {selected.license} · 仅限本机
-            </small>
           )}
           {status && <small role="status">{status}</small>}
         </div>

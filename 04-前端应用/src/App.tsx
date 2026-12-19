@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useFilmstrip } from './components/filmstrip'
 import { selectMedia } from './telemetry/media'
-import type { VideoFile } from './types'
+import type { VideoFile, Sample } from './types'
 import { Icon } from './mailang/Instruments'
 import { StageActivity } from './components/StageActivity'
 import PreviewStage from './components/PreviewStage'
@@ -73,6 +73,13 @@ export default function App() {
   // 更新说明弹窗状态
   const [showChangelog, setShowChangelog] = useState(false)
   const [studio, setStudio] = useState(() => ['#mailang-local', '#tracks'].includes(location.hash))
+  const [entryTime, setEntryTime] = useState<number>()
+  function openStudio() {
+    const player = videoRef.current
+    player?.pause()
+    setEntryTime(video && player ? player.currentTime : undefined)
+    setStudio(true)
+  }
   const [showLapCompare, setShowLapCompare] = useState(false)
 
   const strip = useFilmstrip(video?.file, exporting || syncing || loading || studio || showLapCompare)
@@ -139,12 +146,7 @@ export default function App() {
    * 自动对齐：提取视频内嵌加速度，与 GPS 数据加速度互相关求时间偏移，
    * 据此调整 videoOffsetMs（保持 dataOffsetMs 不动）。
    */
-  async function handleAutoSync() {
-    if (!video || !data) {
-      setSyncMsg('需要同时加载视频和数据文件')
-      return
-    }
-    if (syncing || exporting || loading) return
+  async function syncPair(file: File, samples: Sample[], origin: number, importing = false) {
     const request = ++syncGeneration.current
     const syncAbort = new AbortController()
     syncAbortRef.current = syncAbort
@@ -154,8 +156,8 @@ export default function App() {
     setSyncMsg(null)
     try {
       const res: AutoSyncResult | null = await autoSync(
-        video.file,
-        data.samples,
+        file,
+        samples,
         (r) => { if (request === syncGeneration.current) setReadProgress(r) },
         syncAbort.signal,
       )
@@ -170,15 +172,21 @@ export default function App() {
       if (!('saved' in res) && (res.confidence < 0.1 || res.score < 0.3)) {
         setSyncMsg('对齐信号不可靠，已保留原偏移，请手动对齐'); return
       }
-      const newVideoOffset = dataOffsetMs - res.lagSeconds * 1000
+      const newVideoOffset = origin - res.lagSeconds * 1000
       setVideoOffsetMs(newVideoOffset)
       setLocked(true)
+      // 视频早于日志开录时，首次定位到 GPS 首点。手动重试保留当前画面。
+      const player = videoRef.current
+      if (importing && player && player.currentTime < res.lagSeconds) {
+        player.currentTime = res.lagSeconds
+        setVideoCurrentTime(res.lagSeconds)
+      }
       if ('saved' in res) {
         setSyncMsg('✓ 已恢复 RaceHUD 时间偏移 ' + (-res.lagSeconds).toFixed(3) + ' s')
         return
       }
       const conf = (res.confidence * 100).toFixed(0)
-      setSyncMsg(`✓ 对齐完成（${res.videoTelemetry.model}，置信度 ${conf}%，偏移 ${res.lagSeconds.toFixed(2)}s）`)
+      setSyncMsg(`✓ 已对齐 · 视频轨 ${(-res.lagSeconds).toFixed(2)} s · 置信度 ${conf}%`)
     } catch (e: unknown) {
       if (request !== syncGeneration.current) return
       setSyncMsg(`对齐失败：${e instanceof Error ? e.message : String(e)}`)
@@ -321,7 +329,10 @@ export default function App() {
     }
     resetPair(keepLog?.meta.startTime ?? 0)
     setLoading(false)
-    if (keepLog) return
+    if (keepLog) {
+      if (nextVideo) await syncPair(nextVideo, keepLog.samples, keepLog.meta.startTime, true)
+      return
+    }
     unloadData()
     if (!nextVideo && !nextLog) return
 
@@ -341,6 +352,11 @@ export default function App() {
       }
       const result = loadData(raw)
       resetPair(raw.meta.startTime)
+      if (nextVideo && nextLog) {
+        setLoading(false)
+        await syncPair(nextVideo, result.data.samples, raw.meta.startTime, true)
+        return
+      }
       const origin = raw.meta.videoOrigin ?? raw.meta.startTime
       setVideoOffsetMs(origin)
       setPlayheadT(origin + (!changed && nextVideo ? (videoRef.current?.currentTime ?? 0) * 1000 : 0))
@@ -401,7 +417,7 @@ export default function App() {
               title={comparableLaps.length < 2 ? '需要至少两圈有完整 GPS 和视频覆盖的圈' : '比较两圈视频与行车线'}
               className="compare-action"
             ><Icon name="compare" />双圈对比</button>
-            <button disabled={exporting || loading || syncing} onClick={() => { videoRef.current?.pause(); setStudio(true) }}><Icon name="map" />{data ? '赛道复盘' : '赛道库'}</button>
+            <button disabled={exporting || loading || syncing} onClick={openStudio}><Icon name="map" />{data ? '赛道复盘' : '赛道库'}</button>
             </nav>
           </header>
           <div className="work-body">
@@ -436,7 +452,7 @@ export default function App() {
                   onTimeUpdate={setVideoCurrentTime}
                   hasData={!!data}
                   onPick={() => picker.current?.click()}
-                  onReplay={loading || syncing ? undefined : () => setStudio(true)}
+                  onReplay={loading || syncing ? undefined : openStudio}
                   hudOverlay={hudFrame ? <HudCanvas theme={theme} frame={hudFrame} designWidth={HUD_W} designHeight={HUD_H} /> : null}
                 />
               </div>
@@ -486,7 +502,8 @@ export default function App() {
                   locked={locked || syncing || exporting || loading}
                   onToggleLock={() => { if (!syncing && !exporting && !loading) setLocked(v => !v) }}
                   laps={baseLaps}
-                  onAutoSync={log && video && !exporting ? handleAutoSync : undefined}
+                  onAutoSync={log && video && !exporting
+                    ? () => syncPair(video.file, data.samples, dataOffsetMs) : undefined}
                   outputRange={plan}
                   syncing={syncing || loading}
                   onJumpToLap={(lap) => {
@@ -518,12 +535,14 @@ export default function App() {
       {/* 分析页与拖放 */}
       {studio && <Suspense fallback={<div className="fixed inset-0 z-50 bg-bg">载入赛道…</div>}>
         <Studio
+          initialVideoSec={entryTime}
           useTrackGate={data?.meta.deltaSource === 'gps' && autoLapPos === null && !fileLine}
           relativeTime={data?.meta.relativeTime} videoDuration={videoMeta?.duration}
           samples={data?.samples} laps={comparableLaps} url={video?.url}
           onLog={!video && !data ? file => updateMedia(null, file) : undefined}
           logError={error}
-          onClose={() => {
+          onClose={(videoSec) => {
+            if (video && videoSec != null) onPlayheadChange(videoOffsetMs + videoSec * 1000)
             if (['#mailang-local', '#tracks'].includes(location.hash)) {
               const url = new URL(location.href)
               url.hash = ''

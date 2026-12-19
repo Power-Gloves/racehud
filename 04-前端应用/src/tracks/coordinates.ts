@@ -41,5 +41,7 @@ export interface Track {
   frame: Frame
   // 第一个断面为沿程零点，按行驶方向排序，左右宽度单位为米。
   sections: readonly Section[]
+  // 连续发卡弯优先按几何距离测侧向偏差，保留跳段与逆向检查。
+  preferNearestEdge?: boolean
   source: 'aerial' | 'survey'
 }

@@ -1,6 +1,7 @@
 import { localFrame, type Track } from './coordinates'
 import { smoothSections } from './geometry'
 import { compileTrack } from './matcher'
+import { isChiyuan } from './chiyuan'
 
 const key = 'racehud.scenes.v1'
 export function readScene(json: string) {
@@ -11,6 +12,8 @@ export function readScene(json: string) {
     typeof s.id !== 'string' ||
     !/^[a-z0-9_-]{1,48}$/.test(s.id) ||
     s.id === 'mailang' ||
+    s.id === 'supermali' ||
+    /^chiyuan-0[1-4]$/.test(s.id) ||
     typeof s.name !== 'string' ||
     !s.name.trim() ||
     s.name.length > 40 ||
@@ -96,6 +99,7 @@ export function persist(entries: SceneEntry[]) {
   localStorage.setItem(key, JSON.stringify(entries.map((e) => e.json)))
 }
 export function extent(track: Track) {
+  if (isChiyuan(track)) return { width: 254, depth: 186 }
   if (track.id === 'mailang') return { width: 284, depth: 161 }
   const reach = (key: 'x' | 'y') =>
     2 *

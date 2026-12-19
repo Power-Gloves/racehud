@@ -44,3 +44,10 @@ function lowerBound(samples: Sample[], t: number) {
 export function compareTimeAt(lap: ComparableLap, elapsedSec: number) {
   return Math.min(lap.videoEndSec, lap.videoStartSec + Math.max(0, elapsedSec))
 }
+
+// 冲线帧属于下一圈。片头、残圈不强行映射到已完成的圈。
+export function replayEntry(laps: ComparableLap[], videoSec?: number) {
+  if (videoSec == null) return
+  const item = laps.find(l => l.videoStartSec <= videoSec && videoSec < l.videoEndSec)
+  if (item) return { item, elapsed: videoSec - item.videoStartSec }
+}

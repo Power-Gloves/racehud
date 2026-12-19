@@ -8,14 +8,14 @@ export function race(grid: Grid) {
     return { error: '未找到有效比赛起始圈' } as const
   const cars = grid.map(({ runs, first }, index) => {
     const driver = runs[0].driver
-    const legs = runs
-      .slice(first)
-      .map((r, i) => ({
-        r,
-        start: eventMs(driver, r.item.lap.startT),
-        end: eventMs(driver, r.item.lap.endT),
-        lap: i,
-      }))
+    const legs = runs.slice(first).map((r, i) => ({
+      r: r.racePath
+        ? { ...r, path: r.racePath, axis: r.raceAxis ?? r.axis }
+        : r,
+      start: eventMs(driver, r.item.lap.startT),
+      end: eventMs(driver, r.item.lap.endT),
+      lap: i,
+    }))
     // 断采丢圈后无法可靠判断已完成的圈数，保留断点之前的连续片段。
     const gap = legs.findIndex(
       (l, i) => i > 0 && Math.abs(l.start - legs[i - 1].end) > 1,

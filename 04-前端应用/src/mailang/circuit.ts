@@ -1,4 +1,8 @@
+import { maliKerb, supermali } from '../tracks/supermali'
+import { dressSupermali } from './supermali'
 import { extent } from '../tracks/library'
+import { chiyuan, isChiyuan } from '../tracks/chiyuan'
+import { dressChiyuan, shoulders } from './chiyuan'
 import { buildKerbs } from './kerb'
 import * as T from 'three'
 import type { Track } from '../tracks/coordinates'
@@ -9,6 +13,8 @@ export const point = (x: number, z: number, h = 0) =>
 export function buildCircuit(scene: T.Scene, anisotropy: number, track: Track) {
   const { width, depth } = extent(track)
   const builtIn = track.id === 'mailang'
+  const mali = track === supermali
+  const kite = isChiyuan(track)
   const road = track.sections
   let seed = 43
   function rand() {
@@ -33,9 +39,9 @@ export function buildCircuit(scene: T.Scene, anisotropy: number, track: Track) {
     return tex
   }
   const grass = paint(512, 512, (c) => {
-    c.fillStyle = '#387256'
+    c.fillStyle = kite ? '#838343' : mali ? '#55743d' : '#387256'
     c.fillRect(0, 0, 512, 512)
-    c.fillStyle = '#abdc8020'
+    c.fillStyle = kite ? '#efc66915' : '#abdc8020'
     c.fillRect(0, 0, 256, 512)
     for (let i = 0; i < 76000; i++) {
       c.fillStyle = rand() > 0.5 ? '#b2dc723d' : '#0e301f47'
@@ -85,30 +91,35 @@ export function buildCircuit(scene: T.Scene, anisotropy: number, track: Track) {
     }
     c.stroke()
   })
-  const count = road.length
-  const dots = road.map(({ x, y }) => new T.Vector3(x, 0, y))
-  const length = dots.reduce(
-    (sum, p, i) => sum + p.distanceTo(dots[(i + 1) % count]),
-    0,
-  )
-  const halfWidths = road
-  const at = (i: number) => dots[(i + count) % count]
-  const dirs = dots.map((_, i) =>
-    at(i + 1)
-      .clone()
-      .sub(at(i - 1))
-      .normalize(),
-  )
-  const bend = dirs.map(
-    (_, i) =>
-      dirs[(i + count - 8) % count].clone().cross(dirs[(i + 8) % count]).y,
-  )
-  function offset(i: number, d: number, h: number) {
-    const a = at(i),
-      v = dirs[i % count]
-    d += Math.sign(d) * (halfWidths[i % count][d > 0 ? 'left' : 'right'] - 4.85)
-    return new T.Vector3(a.x + v.z * d, h, a.z - v.x * d)
+  function crossSections(road: Track['sections']) {
+    const count = road.length
+    const dots = road.map(({ x, y }) => new T.Vector3(x, 0, y))
+    const length = dots.reduce(
+      (sum, p, i) => sum + p.distanceTo(dots[(i + 1) % count]),
+      0,
+    )
+    const halfWidths = road
+    const at = (i: number) => dots[(i + count) % count]
+    const dirs = dots.map((_, i) =>
+      at(i + 1)
+        .clone()
+        .sub(at(i - 1))
+        .normalize(),
+    )
+    const bend = dirs.map(
+      (_, i) =>
+        dirs[(i + count - 8) % count].clone().cross(dirs[(i + 8) % count]).y,
+    )
+    function offset(i: number, d: number, h: number) {
+      const a = at(i),
+        v = dirs[i % count]
+      d +=
+        Math.sign(d) * (halfWidths[i % count][d > 0 ? 'left' : 'right'] - 4.85)
+      return new T.Vector3(a.x + v.z * d, h, a.z - v.x * d)
+    }
+    return { count, dots, length, dirs, bend, offset }
   }
+  const { count, dots, length, dirs, bend, offset } = crossSections(road)
   // 全部带状网格沿同一条等距采样的闭合中心线生成。
   function strip(
     a: number,
@@ -158,10 +169,61 @@ export function buildCircuit(scene: T.Scene, anisotropy: number, track: Track) {
     Math.round(length / 19),
   )
   for (const side of [-1, 1]) {
+    if (mali) {
+      // 白线外的蓝红平涂与凸起的红白路肩分开，维修区出口留缺口。
+      const mask = (i: number) => {
+        const s = (i * length) / count
+        return side < 0 && ((s > 791 && s < 801) || (s > 868 && s < 882))
+      }
+      strip(side * 4.65, side * 4.85, 0.076, 0.076, painted(), 1, (i) =>
+        mask(i) ? 0 : 0xf5f4ea,
+      )
+      for (const [a, b, color] of [
+        [4.85, 4.99, 0x64b6d4],
+        [4.99, 5.16, 0xcb4953],
+      ]) {
+        strip(side * a, side * b, 0.067, 0.066, painted(), 1, (i) =>
+          mask(i) || (maliKerb(i, side) > 0 && !maliKerb.inset(i, side)) ? 0 : color,
+        )
+      }
+      continue
+    }
     strip(side * 4.54, side * 4.71, 0.076, 0.076, solid(0xf1f3ee))
-    strip(side * 4.85, side * 5.58, 0.062, 0.026, solid(0x849591))
+    if (!kite) strip(side * 4.85, side * 5.58, 0.062, 0.026, solid(0x849591))
   }
-  const height = buildKerbs(scene, count, bend, offset)
+  const height = buildKerbs(
+    scene,
+    count,
+    bend,
+    offset,
+    mali ? maliKerb : kite ? shoulders(track) : undefined,
+    mali ? 0xcd3936 : undefined,
+    mali ? 0.72 : undefined,
+  )
+  if (kite) {
+    dressChiyuan(scene, track)
+    // 未启用的支路保留实体路肩，只将当前路线的高度返回给车辆。
+    const index = chiyuan.indexOf(track)
+    for (const mask of [2, 1]) {
+      const other = chiyuan[index ^ mask]
+      const branch =
+        mask === 2
+          ? index < 2
+            ? 'short'
+            : 'long'
+          : index % 2
+            ? 'extended'
+            : 'normal'
+      const alt = crossSections(other.sections)
+      buildKerbs(
+        scene,
+        alt.count,
+        alt.bend,
+        alt.offset,
+        shoulders(other, branch),
+      )
+    }
+  }
 
   // 围网独立于行车路线，只沿场地外缘布置。
   const boundary = new T.Path()
@@ -258,7 +320,8 @@ export function buildCircuit(scene: T.Scene, anisotropy: number, track: Track) {
     grid.position.set(-15.3, 0.086, 50.88)
     scene.add(grid)
   }
-  if (!builtIn) {
+  if (mali) dressSupermali(scene, road, dirs, length)
+  if (!builtIn && !kite && !mali) {
     const a = road[0],
       dir = dirs[0]
     const stripe = new T.Mesh(
@@ -283,6 +346,7 @@ export function buildCircuit(scene: T.Scene, anisotropy: number, track: Track) {
       r = 1.5 + rand() * 1.9
     if (!builtIn) {
       const gap = Math.min(width / 2 - Math.abs(x), depth / 2 - Math.abs(z))
+      if (mali && (x > 66 || z > 68)) continue
       if (gap > 17 || Math.abs(gap - 7) < r) continue
     } else if (
       Math.abs(Math.abs(x) - 133) < r ||

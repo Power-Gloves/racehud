@@ -65,15 +65,22 @@ export function Drivers({
         : zero,
     )
   }
-  async function read(sync: boolean) {
+  function pair(nextVideo?: File, nextLog?: File) {
+    setLog(nextLog)
+    setVideo(nextVideo)
+    change({ ...params, videoShift: 0 })
+    status('')
+    if (nextVideo && nextLog) void read(true, nextVideo, nextLog)
+  }
+  async function read(sync: boolean, clip = video, gps = log) {
     const ctl = (abort.current = new AbortController())
     let url = ''
     wait(true)
     status(sync ? '正在匹配视频与日志…' : '正在检查赛道、圈次和视频覆盖…')
     try {
-      if (sync && video && log) {
-        const raw = await parseTelemetryFile(log)
-        const a = await autoSync(video, raw.samples, undefined, ctl.signal)
+      if (sync && clip && gps) {
+        const raw = await parseTelemetryFile(gps)
+        const a = await autoSync(clip, raw.samples, undefined, ctl.signal)
         if (ctl.signal.aborted) return
         if (a && 'saved' in a) {
           change({...params,videoShift:a.lagSeconds})
@@ -182,11 +189,7 @@ export function Drivers({
                 <input
                   type="file"
                   accept=".dlap,.vbo"
-                  onChange={(e) => {
-                    setLog(e.target.files?.[0])
-                    status('')
-                    change({ ...params, videoShift: 0 })
-                  }}
+                  onChange={(e) => pair(video, e.target.files?.[0])}
                 />
               </label>
               <label>
@@ -194,11 +197,7 @@ export function Drivers({
                 <input
                   type="file"
                   accept=".mp4,.mov"
-                  onChange={(e) => {
-                    setVideo(e.target.files?.[0])
-                    status('')
-                    change({ ...params, videoShift: 0 })
-                  }}
+                  onChange={(e) => pair(e.target.files?.[0], log)}
                 />
               </label>
               <small>

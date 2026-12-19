@@ -9,6 +9,7 @@ export interface Model {
   by: string
   license: string
   url: string
+  local?: boolean
 }
 export const kits = [
   '原版',
@@ -22,8 +23,8 @@ export const kits = [
   'EOS',
   'RICCIARDO',
 ]
-const localModule = (file: string) =>
-  import(/* @vite-ignore */ '/__mailang/' + file + '.mjs')
+const kartModule = (file: string) =>
+  import(/* @vite-ignore */ new URL('./karts/' + file + '.mjs', document.baseURI).href)
 
 function release(root: T.Object3D) {
   const resources = new Set<T.Material | T.Texture | T.BufferGeometry>()
@@ -45,9 +46,9 @@ function release(root: T.Object3D) {
 // 使用展厅本地的 UV 和绘制函数，换装时还原原材质及 UV。
 async function dress(root: T.Object3D, k: number, active: () => boolean) {
   if (!k) return () => {}
-  const { part, uv, paint, kits: colors } = await localModule('paint')
-  const ric = k === 9 ? await localModule('ricciardo/map') : null
-  const art = ric ? (await localModule('ricciardo/images')).default : null
+  const { part, uv, paint, kits: colors } = await kartModule('paint')
+  const ric = k === 9 ? await kartModule('ricciardo/map') : null
+  const art = ric ? (await kartModule('ricciardo/images')).default : null
   const maps = new Map<string, T.Texture>()
   const undo: (() => void)[] = []
   const clear = () => {
@@ -193,7 +194,8 @@ export function showroom(
     try {
       if (key !== model.key) {
         pending = new AbortController()
-        const response = await fetch('/__mailang/' + model.key + '.glb', {
+        const base = model.local ? '/__mailang/' : './karts/'
+        const response = await fetch(base + model.key + '.glb', {
           signal: pending.signal,
         })
         if (!response.ok) throw Error()
@@ -239,7 +241,7 @@ export function showroom(
     } catch (e) {
       if (active()) {
         clear()
-        status('载入失败，已显示简化车模。请检查本机展厅文件。')
+        status(model.name + ' 载入失败，已显示简化车模。')
         render()
         console.warn(e)
       }

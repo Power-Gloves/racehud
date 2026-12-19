@@ -8,7 +8,7 @@ import { gpsToVideo, videoToGps, validateRange } from '../src/telemetry/time'
 import { prepareTelemetry } from '../src/telemetry/prepare'
 import { createStartLightsCue, getStartLightsState } from '../src/themes/startLights'
 import { measureLapDistance } from '../src/telemetry/lapDistance'
-import { compareTimeAt, getComparableLaps } from '../src/telemetry/lapCompare'
+import { compareTimeAt, getComparableLaps, replayEntry } from '../src/telemetry/lapCompare'
 import { analysisAt, buildLapAnalysis } from '../src/telemetry/lapAnalysis'
 import type { ComparableLap } from '../src/telemetry/lapCompare'
 import { time, values } from '../src/themes/studio/graphics'
@@ -130,6 +130,11 @@ test('双圈对比只收录有完整冲线、GPS 与视频覆盖的圈', () => {
   assert.equal(all[0].samples.at(-1)?.t, 2000)
   assert.equal(compareTimeAt(all[1], 1.25), 3.25)
   assert.equal(compareTimeAt(all[1], 5), 4)
+  const shifted = getComparableLaps(samples, laps, 60, 0, 0, -50020)
+  assert.equal(replayEntry(shifted, 50), undefined)
+  assert.equal(replayEntry(shifted, 52.02)?.item.lap.lapNum, 2)
+  assert.equal(replayEntry(shifted, 55.27)?.elapsed, 1.25)
+  assert.equal(replayEntry(shifted, 56.02), undefined)
   assert.deepEqual(getComparableLaps(samples, laps, 7, 0, 0, 2500).map(l => l.lap.lapNum), [3])
 })
 
