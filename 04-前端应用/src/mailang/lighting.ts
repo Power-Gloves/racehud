@@ -184,3 +184,53 @@ export function lens(renderer: T.WebGLRenderer) {
     },
   }
 }
+
+// 导出时在世界坐标中固定光源和阴影纹理，镜头移动时不会带着地面阴影游动。
+export function movieLighting(scene: T.Scene, scenery: T.Mesh[], span: number, maxSize: number) {
+  const sun = new T.DirectionalLight(0xffe0bc, 4.2)
+  sun.castShadow = true
+  sun.position.set(span, span * 0.55, span * 0.48)
+  const reach = span * 0.71
+  Object.assign(sun.shadow.camera, {
+    left: -reach, right: reach, top: reach, bottom: -reach, near: 1, far: span * 2.4,
+  })
+  sun.shadow.camera.updateProjectionMatrix()
+  const size = Math.min(4096, maxSize)
+  sun.shadow.mapSize.set(size, size)
+  sun.shadow.normalBias = 0.025
+  sun.shadow.bias = -0.00008
+  const sky = new T.HemisphereLight(0xcbe3ff, 0x867565, 1.08)
+  const previous = scene.children.filter(o => o instanceof T.Light || (o instanceof T.Mesh && o.material instanceof T.ShadowMaterial))
+  const intensity = scene.environmentIntensity
+  scene.environmentIntensity = 0.38
+  scene.remove(...previous)
+  scene.add(sun, sky)
+  const reset = scenery.map(mesh => {
+    const { material, castShadow, receiveShadow } = mesh
+    if (material instanceof T.MeshBasicMaterial && !material.transparent) {
+      if (!mesh.geometry.hasAttribute('normal')) mesh.geometry.computeVertexNormals()
+      const pavement = material.map && mesh.geometry.type !== 'PlaneGeometry'
+      mesh.material = new T.MeshStandardMaterial({
+        color: material.color, map: material.map, side: material.side,
+        vertexColors: material.vertexColors, roughness: pavement ? 0.84 : 0.96,
+        bumpMap: pavement ? material.map : null, bumpScale: 0.045,
+        envMapIntensity: pavement ? 0.23 : 0.08,
+      })
+    }
+    if (!Array.isArray(material) && !material.transparent) {
+      mesh.receiveShadow = true
+      mesh.castShadow = mesh.geometry.type !== 'PlaneGeometry' && !('map' in material && material.map)
+    }
+    return () => {
+      if (mesh.material !== material && !Array.isArray(mesh.material)) mesh.material.dispose()
+      Object.assign(mesh, { material, castShadow, receiveShadow })
+    }
+  })
+  return () => {
+    reset.forEach(restore => restore())
+    scene.remove(sun, sky)
+    scene.add(...previous)
+    scene.environmentIntensity = intensity
+    sun.shadow.dispose()
+  }
+}

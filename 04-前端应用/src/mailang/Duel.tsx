@@ -1,3 +1,4 @@
+import { extendRun } from './movieRange'
 import { ModeHeader } from '../components/ModeHeader'
 import { Movie } from './Movie'
 import type { Key } from './film'
@@ -300,6 +301,10 @@ function Player({
   const limit = distance
     ? a.axis.duration
     : Math.max(a.axis.duration, b.axis.duration)
+  const moviePair = useMemo(
+    () => movie ? pair.map(run => extendRun(run, layout, look.smoothing)) : pair,
+    [movie, pair, layout, look.smoothing],
+  )
   const windowStart = selected
     ? Math.max(0, a.axis.timeAt(selected.start) - 3)
     : 0
@@ -511,6 +516,9 @@ function Player({
       </ModeHeader>
       {movie && (
         <Movie
+          pair={moviePair}
+          distance={distance}
+          wholeLap={!selected}
           limit={limit}
           start={windowStart}
           end={windowEnd}
@@ -525,7 +533,7 @@ function Player({
             try {
               const blob = await film(
                 engine,
-                pair,
+                moviePair,
                 options.map((o) => ({
                   ...o,
                   seconds,

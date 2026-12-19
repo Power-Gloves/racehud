@@ -3,7 +3,7 @@
  * 从 02-数据解析/dlap.js 移植：crypto → Web Crypto API
  *
  * 文件结构：
- *   *.dlap (ZIP) → *.group (AES-128-CBC) → ZIP → *.cir (CSV) + data.json
+ *   *.dlap (ZIP) → *.group (AES-128-CBC) → ZIP → CIR / CSV / loopdata TXT + JSON
  * 解密参数：
  *   key = "i2FleZnd" + \0×8, iv = "i3ev8len" + \0×8
  */
@@ -61,19 +61,19 @@ export async function parseDlap(dlapBuffer: ArrayBuffer | Uint8Array): Promise<P
     inner[name] = { ext: name.split('.').pop()!.toLowerCase(), file: f }
   }
 
-  const dataEntry = Object.entries(inner).find(([, v]) => v.ext === 'cir' || v.ext === 'csv')
+  const legacy = Object.entries(inner).find(([, v]) => v.ext === 'cir' || v.ext === 'csv')
   const jsonEntry = Object.entries(inner).find(([, v]) => v.ext === 'json')
-  if (!dataEntry) throw new Error('DLAP 解密后未找到 .cir / .csv 主数据')
-
-  const csvText = await dataEntry[1].file.async('string')
   const jsonText = jsonEntry ? await jsonEntry[1].file.async('string') : null
   const jsonMeta = jsonText ? safeJson(jsonText) : null
 
+  // 旧格式优先。仅在没有 CIR/CSV 时识别圈次日志，避免误读说明或传感器附件。
+  const dataEntry = legacy ?? loopDataEntry(inner, jsonMeta?.dataInfoFile)
+  const csvText = await dataEntry[1].file.async('string')
   const baseEpochMs = jsonMeta?.createTime
     ? Math.round(jsonMeta.createTime * (jsonMeta.createTime < 1e12 ? 1000 : 1))
     : Date.now()
 
-  const { samples, hasUtc } = parseCsv(csvText, baseEpochMs)
+  const { samples, hasUtc } = parseCsv(csvText, baseEpochMs, !legacy)
   if (samples.length < 2) throw new Error('DLAP CSV 数据点不足')
   enrichSamples(samples)
   const dt = samples[1].t - samples[0].t
@@ -93,15 +93,34 @@ export async function parseDlap(dlapBuffer: ArrayBuffer | Uint8Array): Promise<P
         'brake', 'lastCompare', 'bestCompare', 'bestTime', 'idx'],
       sampleRate,
       count: samples.length,
-      createTime: baseEpochMs,
-      relativeTime: !jsonMeta?.createTime || !hasUtc,
+      createTime: !legacy && !jsonMeta?.createTime ? samples[0].t : baseEpochMs,
+      relativeTime: !!legacy && (!jsonMeta?.createTime || !hasUtc),
     },
     samples,
     raw: { innerFiles: Object.keys(inner) },
   }
 }
 
-function parseCsv(text: string, baseEpochMs: number) {
+function loopDataEntry<T>(inner: Record<string, T>, declared?: string) {
+  const basename = (name: string) => name.split(/[\\/]/).pop()!.toLowerCase()
+  const expected = typeof declared === 'string' && basename(declared)
+  const logs = Object.entries(inner).filter(([name]) => {
+    const file = basename(name)
+    return /^loopdata_.+\.txt$/.test(file) && (!expected || file === expected)
+  })
+  if (logs.length !== 1) throw new Error('DLAP 无法确定主数据文件，请检查 CIR、CSV 或 loopdata TXT')
+  return logs[0]
+}
+
+// loopdata 的第 2 列不能按当天秒数处理。第 26 列是独立的 Unix 秒时间戳。
+function loopTime(parts: string[]) {
+  const seconds = Number(parts[25])
+  if (!Number.isFinite(seconds) || seconds < 1e9 || seconds >= 1e10)
+    throw new Error('DLAP loopdata 时间戳缺失或格式不支持')
+  return Math.round(seconds * 1000)
+}
+
+function parseCsv(text: string, baseEpochMs: number, loopData: boolean) {
   let hasUtc = false
   const lines = text.split(/\r?\n/)
   const base = new Date(baseEpochMs)
@@ -119,7 +138,10 @@ function parseCsv(text: string, baseEpochMs: number) {
     const userTime = parseFloat(parts[0])
     const timeUtcSec = parseFloat(parts[1])
     let t: number
-    if (Number.isFinite(timeUtcSec) && timeUtcSec > 0) {
+    if (loopData) {
+      t = loopTime(parts)
+      hasUtc = true
+    } else if (Number.isFinite(timeUtcSec) && timeUtcSec > 0) {
       hasUtc = true
       t = dayStartUtc + Math.round(timeUtcSec * 1000)
       if (baseEpochMs - t > 12 * 3600 * 1000) t += 86400 * 1000
@@ -157,6 +179,7 @@ function parseCsv(text: string, baseEpochMs: number) {
 }
 
 interface DlapJsonMeta {
+  dataInfoFile?: string
   createTime?: number
   deviceName?: string
   firmwareVersion?: string

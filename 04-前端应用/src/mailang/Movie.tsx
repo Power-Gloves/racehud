@@ -1,6 +1,9 @@
+import type { Run } from '../tracks/sessions'
+import { movieMargins } from './movieRange'
 import { useEffect, useRef, useState } from 'react'
 import type { Key, Shot } from './film'
 export function Movie({
+  pair, distance, wholeLap,
   limit,
   start,
   end,
@@ -8,6 +11,9 @@ export function Movie({
   render,
   close,
 }: {
+  pair: Run[]
+  distance: boolean
+  wholeLap: boolean
   limit: number
   start: number
   end: number
@@ -25,6 +31,10 @@ export function Movie({
     [style, camera] = useState(keys.length >= 2 ? '关键帧' : '智能跟车')
   const [from, begin] = useState(+start.toFixed(3)),
     [to, finish] = useState(+end.toFixed(3))
+  const margins = movieMargins(pair, distance)
+  const [before, setBefore] = useState(Math.min(5, margins.before))
+  const [after, setAfter] = useState(Math.min(5, margins.after))
+  const buffered = wholeLap && from === 0 && Math.abs(to - limit) <= 0.0005
   const [busy, wait] = useState(false),
     [message, info] = useState(''),
     [percent, set] = useState(0)
@@ -52,7 +62,7 @@ export function Movie({
     wait(true)
     try {
       await render(
-        { start: from, end: Math.min(limit, to), portrait, size, fps, style, keys },
+        { start: buffered ? -before : from, end: buffered ? limit + after : Math.min(limit, to), portrait, size, fps, style, keys },
         ctl.signal,
         set,
       )
@@ -101,6 +111,8 @@ export function Movie({
               {[
                 '智能跟车',
                 '自动运镜',
+                '无人机跟拍',
+                '绕车环拍',
                 '跟随 A',
                 '跟随 B',
                 '俯视',
@@ -131,9 +143,22 @@ export function Movie({
               onChange={(e) => finish(+e.target.value)}
             />
           </label>
+          {buffered && <>
+            <label>
+              过线前（秒）
+              <input type="number" min={0} max={30} step={0.5} value={before}
+                onChange={e => setBefore(Math.max(0, Math.min(margins.before, +e.target.value)))} />
+            </label>
+            <label>
+              冲线后（秒）
+              <input type="number" min={0} max={30} step={0.5} value={after}
+                onChange={e => setAfter(Math.max(0, Math.min(margins.after, +e.target.value)))} />
+            </label>
+            <small>含缓冲共 {(before + limit + after).toFixed(3)} 秒。按两车连续 GPS 取值，过线前最多 {margins.before} 秒，冲线后最多 {margins.after} 秒。</small>
+          </>}
           <small>
             范围 0 – {limit.toFixed(3)} 秒。MP4 · {fps} fps ·
-            三维画面与速度、秒差，无原片和声音。4K 需要浏览器和硬件支持。
+            三维画面、双车小地图、速度与秒差，无原片和声音。4K 需要浏览器和硬件支持。
           </small>
           <small>
             已记录 {keys.length} 个镜头。可在不同时间点调整视角后点「＋

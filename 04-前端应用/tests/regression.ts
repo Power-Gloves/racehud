@@ -1,5 +1,6 @@
 import { pickerAccept } from '../src/components/pickerAccept'
-import { movieCamera } from '../src/mailang/movieCamera'
+import { movieMargins } from '../src/mailang/movieRange'
+import { movieCamera, movieState } from '../src/mailang/movieCamera'
 import type { Run } from '../src/tracks/sessions'
 import { Vector3 } from 'three'
 import { smartShot } from '../src/mailang/smartShot'
@@ -45,19 +46,51 @@ test('智能镜头预判弯向，车距增大和竖屏时扩大取景范围', ()
   assert(shot.distance > smartShot(segment, 2000, 1, 16 / 9).distance)
   assert(smartShot(segment, 2000, 6, 9 / 16).distance > shot.distance)
 })
+test('三维整圈缓冲受两车连续采样限制，过线前后时间轴和正式成绩相互独立', () => {
+  const run = (startT: number, duration: number, before: number, after: number) => {
+    const endT = startT + duration * 1000
+    return {
+      axis: { duration, distanceAt: (t: number) => t / duration, timeAt: (s: number) => s * duration },
+      item: { lap: { startT, endT } },
+      path: () => ({ start: startT - before * 1000, end: endT + after * 1000, at: (t: number) => new Vector3(0, 0, (t-startT)/100) }),
+    } as Run
+  }
+  const pair = [run(10000, 58, 6, 4), run(90000, 60, 3, 5)]
+  assert.deepEqual(movieMargins(pair, false), { before: 3, after: 2 })
+  assert.deepEqual(movieMargins(pair, true), { before: 3, after: 4 })
+  assert.deepEqual(movieMargins([pair[0], run(0, 60, 0, 0)], false), { before: 0, after: 0 })
+  assert.deepEqual(movieState(pair, false, -3).stamps, [7000, 87000])
+  assert.deepEqual(movieState(pair, false, 59).stamps, [69000, 149000])
+  assert.deepEqual(movieState(pair, false, 62).stamps, [72000, 152000])
+  const post = movieState(pair, true, 59)
+  assert.deepEqual(post.stamps, [69000, 151000])
+  assert.equal(post.delta, 2)
+  assert.equal(post.clock, 58)
+  const pose = movieCamera(pair, false, 9 / 16, '绕车环拍', -3, 62)
+  for (const t of [0, 58, 60]) assert(pose(t)!.aim.distanceTo(pose(t - 1/60)!.aim) < 0.25)
+})
 test('三维导出按圈时间连续取景，跨五秒边界和回拖不跳机位', () => {
   const run = (x: number) => ({
     axis: { duration: 15, distanceAt: (t: number) => t * 10, timeAt: (s: number) => s / 10 },
     item: { lap: { startT: 0, endT: 15000 } },
     path: () => ({ start: 0, end: 15000, at: (t: number) => new Vector3(x, 0, t * 0.01) }),
   } as Run)
-  for (const orbit of [false, true]) {
-    const pose = movieCamera([run(0), run(2)], false, 9 / 16, orbit)
+  for (const style of ['智能跟车', '自动运镜', '无人机跟拍', '绕车环拍']) {
+    const pose = movieCamera([run(0), run(2)], false, 9 / 16, style)
     const mid = pose(5)!
     assert(mid.eye.distanceTo(pose(5 - 1 / 60)!.eye) < 0.4)
     assert(mid.eye.distanceTo(pose(5 + 1 / 60)!.eye) < 0.4)
     assert(Math.abs(mid.aim.x - 1) < 1e-6)
     assert.deepEqual(pose(5), mid)
+    const offset = (t: number) => {
+      const shot = pose(t)!
+      return shot.eye.sub(shot.aim).setY(0).normalize()
+    }
+    if (style === '绕车环拍') {
+      assert(offset(0).dot(offset(7)) < -0.999)
+      assert(offset(0).dot(offset(14)) > 0.999)
+    }
+    if (style === '无人机跟拍') assert(pose(0)!.eye.y > pose(8)!.eye.y)
   }
 })
 function sample(t: number, lapNum = 1, lapTimeInLap = t) {

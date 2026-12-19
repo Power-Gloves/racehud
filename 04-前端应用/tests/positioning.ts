@@ -1,9 +1,10 @@
+import { overviewBounds, overviewPose } from '../src/mailang/overview'
 import assert from 'node:assert/strict'
 import type { Sample } from '../src/types'
 import { localFrame, type Track } from '../src/tracks/coordinates'
 import { compileTrack } from '../src/tracks/matcher'
 import { locate } from '../src/tracks/position'
-import { identify, defaultDevice } from '../src/tracks/catalog'
+import { catalog, identify, defaultDevice } from '../src/tracks/catalog'
 import { prepareReplay } from '../src/mailang/replay'
 import { registerLaps } from '../src/mailang/registration'
 function test(name: string, run: () => void) {
@@ -780,4 +781,23 @@ test('确认持续换位并忽略并排噪声', () => {
   const tie = race(grid(aRuns, makeRuns({ ...aDriver, clock: 0.01 })))
   assert.ok(tie.duration)
   assert.equal(passes(tie).length, 0)
+})
+
+test('全景与俯视在横竖屏完整容纳三个场地，赤鸢切换布局不跳变', () => {
+  const bounds = catalog.map(({ track }) => overviewBounds(track))
+  for (const box of bounds.slice(2, 5)) assert.deepEqual(box, bounds[1])
+  for (const box of bounds) {
+    for (const [w, h] of [[366, 464], [1040, 810], [1256, 570], [1920, 910]]) {
+      for (const top of [true, false]) {
+        const pose = overviewPose(box, w / h, 36, top, h)
+        for (const z of [box.far, box.near]) {
+          const dz = z - pose.z
+          const half = (pose.distance - dz * pose.cos) * Math.tan(Math.PI / 10)
+          assert(half > 0 && (box.right - pose.x) <= half * w / h * 0.921)
+          const y = (1 + dz * pose.sin / half) * h / 2
+          assert(y >= 53 && y <= h - 37)
+        }
+      }
+    }
+  }
 })

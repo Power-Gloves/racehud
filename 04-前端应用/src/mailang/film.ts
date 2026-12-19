@@ -3,8 +3,8 @@ import { createDiskOutput } from '../export/storage'
 import type { createTrack } from './scene'
 import type { Look } from './Appearance'
 import type { Run } from '../tracks/sessions'
-import { compareAt } from '../tracks/comparison'
-import { movieCamera } from './movieCamera'
+import { movieCamera, movieState } from './movieCamera'
+import { createMovieMap } from './movieMap'
 import { drawTiming } from './movieTiming'
 export type Key = { time: number; pose: number[] }
 export type Shot = {
@@ -53,22 +53,18 @@ export async function film(
       count = Math.ceil(duration * fps - 1e-7)
     const cam = style === '跟随 A' ? 0 : style === '跟随 B' ? 1
       : style === '全景' || style === '关键帧' ? 3 : style === '俯视' ? 4 : -1
-    const shotAt = cam === -1 ? movieCamera(pair, distance, w / h, style === '自动运镜') : undefined
+    const shotAt = cam === -1 ? movieCamera(pair, distance, w / h, style, start, end) : undefined
+    const drawMap = createMovieMap(ctx, scene.track, looks)
     scene.view(cam === 3 ? '全景' : cam === 4 ? '俯视' : '跟车')
     for (let i = 0; i < count; i++) {
       if (signal.aborted) throw Error('已取消导出')
       if (!capture.valid()) throw Error('三维画面已中断，请降低分辨率重试')
       const t = start + i / fps
-      const { times, delta } = compareAt(
-        pair[0].axis,
-        pair[1].axis,
-        t,
-        distance,
-      )
+      const { times, delta, gap, clock, stamps, limit } = movieState(pair, distance, t)
       const frames = pair.map(({ item, path }, j) => ({
         samples: item.samples,
         path,
-        time: Math.min(item.lap.endT, item.lap.startT + 1000 * times[j]),
+        time: stamps[j],
         look: looks[j],
         name: j ? 'B' : 'A',
       }))
@@ -81,7 +77,8 @@ export async function film(
         capture.keyframe(a.pose, b.pose, k * k * (3 - 2 * k))
       }
       ctx.drawImage(capture.canvas, 0, 0, w, h)
-      drawTiming(ctx, pair, looks, frames, t, delta, times[0] / pair[0].axis.duration)
+      drawMap(frames, gap, distance, t < 0 ? "即将过线" : t >= limit ? "已冲线" : undefined)
+      drawTiming(ctx, pair, looks, frames, Math.min(t, clock), delta, times[0] / pair[0].axis.duration)
       await source.add(i / fps, Math.min(1 / fps, duration - i / fps))
       if (i % 4 === 0) {
         update((i + 1) / count)

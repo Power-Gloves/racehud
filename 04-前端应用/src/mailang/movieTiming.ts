@@ -48,15 +48,15 @@ export function drawTiming(
     box(i ? 140 : -141, -105, 1.5, 80, 0, '#ffffff26')
   }
   ctx.textAlign = 'center'
-  text('Δ B − A', 0, -94, 23, '#c7cbd5')
+  text(t < 0 ? '过线倒计时' : 'Δ B − A', 0, -94, 23, '#c7cbd5')
   const d = Math.round(delta * 1000) / 1000
-  text((d > 0 ? '+' : '') + d.toFixed(3) + ' s', 0, -44, 42,
+  text(t < 0 ? (-t).toFixed(2) + ' s' : (d > 0 ? '+' : '') + d.toFixed(3) + ' s', 0, -44, 42,
     d < 0 ? '#51e8b4' : d > 0 ? '#ff7979' : '#ffffff', 750, 240)
   // 计时和整圈进度独立于秒差，避免误读成两个差值。
   const y = portrait ? -167 : -160
   ctx.textAlign = 'left'
   box(-450, y - 21, 153, 42, 12, '#111319e8')
-  const cs = Math.round(t * 100)
+  const cs = Math.round(Math.max(0, t) * 100)
   text(Math.floor(cs / 6000) + ':' + ((cs % 6000) / 100).toFixed(2).padStart(5, '0'), -428, y, 25, '#fff', 700, 110)
   box(-280, y - 4, 730, 8, 4, '#10131ac9')
   if (progress > 0) box(-280, y - 4, 730 * Math.min(1, progress), 8, 4, '#54acff')

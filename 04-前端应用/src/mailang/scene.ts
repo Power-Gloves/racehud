@@ -1,9 +1,10 @@
+import { overviewBounds, overviewPose } from './overview'
 import type { CameraPose } from './movieCamera'
 import { smartShot } from './smartShot'
 import { extent } from '../tracks/library'
 import { dynamics, spin, type Wheels } from './motion'
 import { createDriver } from './driver'
-import { lighting, lens } from './lighting'
+import { lighting, lens, movieLighting } from './lighting'
 import { wheelPose } from './kerb'
 import { showroom } from './showroom'
 import { createTrail } from './trail'
@@ -149,6 +150,10 @@ export function createTrack(
     box(80, 0.015, 42, 42, 0.04, 18, 0x52606b)
     box(77, 3.46, 46, 37, 0.22, 0.26, 0xff7133)
   }
+  const scenery: T.Mesh[] = []
+  scene.traverse(o => {
+    if (o instanceof T.Mesh && !(o.material instanceof T.ShadowMaterial)) scenery.push(o)
+  })
   function actor(color?: number) {
     mats = new Map()
     const kart = new T.Group()
@@ -372,21 +377,16 @@ export function createTrack(
   let previousYaw = 0
   let mode: Mode = '全景',
     last: T.Vector3 | undefined
+  const bounds = overviewBounds(track)
   function view(next: Mode) {
     mode = next
     last = undefined
     const top = mode === '俯视'
-    const distance =
-      (track.id === 'mailang'
-        ? Math.max((top ? 145 : 166) / camera.aspect, 82)
-        : Math.max((width * 0.53) / camera.aspect, depth * 0.54) +
-          (top ? 0 : depth * 0.12)) / Math.tan(Math.PI / 10)
-    camera.position.set(
-      0,
-      top ? distance : distance * 0.75,
-      top ? 0.001 : distance * 0.66,
+    const { x, z, distance, sin, cos } = overviewPose(
+      bounds, camera.aspect, camera.fov, top, filming ? Infinity : host.clientHeight,
     )
-    controls.target.set(0, 0, top ? 0 : 11)
+    camera.position.set(x, distance * sin, z + distance * cos)
+    controls.target.set(x, 0, z)
     controls.enableRotate = !top
     controls.zoomToCursor = mode !== '跟车'
     controls.update()
@@ -532,6 +532,7 @@ export function createTrack(
   }
   view('全景')
   return {
+    track,
     // 编码期间复用当前渲染器，固定输出像素，避免创建第二套 4K 纹理和车模。
     capture(width: number, height: number) {
       const prior = {
@@ -552,9 +553,11 @@ export function createTrack(
           car.trail.material.uniforms.viewport.value.set(w, h),
         )
       }
+      const restoreLight = movieLighting(scene, scenery, span, renderer.capabilities.maxTextureSize)
       filming = true
       controls.enabled = false
       function restore() {
+        restoreLight()
         filming = false
         controls.enabled = true
         if (dead) return
