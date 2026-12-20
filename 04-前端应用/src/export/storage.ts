@@ -15,7 +15,11 @@ export async function createDiskOutput(destination?: FileSystemFileHandle) {
     // 小块顺序写，等上一次写完再创建下一个浏览器文件通道。
     async write(chunk) {
       try {
-        await writable.write(chunk)
+        // 部分移动端写入器会写出整个底层缓冲区。回填 mdat 头时只传有效字节，
+        // 避免把同一 512 KiB 块的其他内容覆盖到首帧上。
+        const { data } = chunk
+        await writable.write(data.byteLength === data.buffer.byteLength
+          ? chunk : { ...chunk, data: data.slice() })
         length = Math.max(length, chunk.position + chunk.data.byteLength)
       } catch (error) {
         if (error instanceof Error && /data.?pipe|out of memory/i.test(error.message))
@@ -35,7 +39,7 @@ export async function createDiskOutput(destination?: FileSystemFileHandle) {
     // finalize may patch an earlier MP4 header. Append at EOF, not the last seek.
     if (gps) for(let i=0;i<gps.length;i+=524288) {
       signal?.throwIfAborted()
-      await writable.write({type:'write',position:length+i,data:gps.subarray(i,i+524288)})
+      await writable.write({type:'write',position:length+i,data:gps.slice(i,i+524288)})
     }
     signal?.throwIfAborted()
     await writable.close(); closed = true
