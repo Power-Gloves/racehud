@@ -18,6 +18,8 @@ import { compareTimeAt, getComparableLaps, replayEntry, replayTimeline } from '.
 import { analysisAt, buildLapAnalysis } from '../src/telemetry/lapAnalysis'
 import type { ComparableLap } from '../src/telemetry/lapCompare'
 import { time, values } from '../src/themes/studio/graphics'
+import { inertia } from '../src/themes/inertia'
+import { steeringAngle } from '../src/themes/steering'
 import { previewFrame } from '../src/themes/studio/preview'
 import { getTheme, THEMES } from '../src/themes'
 
@@ -260,6 +262,31 @@ test('局部得失时间来自位置用时，而不是整圈时间差线性摊�
   assert.ok(Math.abs(analysisAt(result, 750)!.delta + 2) < .05)
   assert.equal(result.points.at(-1)!.delta, 0)
 })
+test('G 球向弯外偏移，加速向下、制动向上。转角跟随转弯方向', () => {
+  assert.deepEqual(inertia(-1, .3), { x: 1, y: .3 })
+  assert.deepEqual(inertia(.8, -.4), { x: -.8, y: -.4 })
+  const angle = (gLat: number, speed = 36) => {
+    const samples = [0, 100, 200].map(t => ({...sample(t), gLat, speed}))
+    return steeringAngle({...previewFrame, current: samples[1], samples, playheadT: 100})
+  }
+  const left = angle(-1)!
+  assert.ok(left < -30 && left > -40)
+  assert.equal(angle(1), -left)
+  assert.equal(angle(0), 0)
+  assert.equal(angle(1, 3), 0)
+  assert.equal(angle(NaN), null)
+  assert.ok(angle(1, 10)! < 115)
+})
+test('转角按采样时间平滑，跳转后可复现，缺航向和断点不画假读数', () => {
+  const samples = [0, 100, 200, 300, 400, 1200].map(t => ({...sample(t), gLat: t === 200 ? -1 : 1}))
+  const frame = {...previewFrame, current: samples[2], samples, playheadT: 200}
+  const before = steeringAngle(frame)
+  assert.ok(before != null && before > 0)
+  assert.equal(steeringAngle({...frame, playheadT: 900}), null)
+  assert.equal(steeringAngle({...frame, current: null}), null)
+  assert.equal(steeringAngle({...frame, meta: {...frame.meta, columns: ['velocity', 'lat', 'long']}}), null)
+  assert.equal(steeringAngle({...frame, unit: 'mph'}), before)
+})
 test('新主题圈时按播放时刻计算，毫秒进位和单位换算准确', () => {
   assert.equal(time(59.9996), '01:00.000')
   assert.equal(time(NaN), '--:--.---')
@@ -271,7 +298,7 @@ test('新主题圈时按播放时刻计算，毫秒进位和单位换算准确',
   assert.equal(values({...frame,playheadT:100000}).elapsed, '00:59.750')
 })
 test('新旧主题 ID 无重复，旧收藏能映射到可用布局', () => {
-  const ids = ['minimal','custom','custom-no-lap','slipstream','apex','chrono','air','endurance','heritage']
+  const ids = ['minimal','custom','custom-no-lap','slipstream','apex','chrono','air','endurance','heritage','sprint','tide','touring']
   assert.deepEqual(THEMES.map(t => t.id).sort(), ids.sort())
   for (const [id, target] of Object.entries({ neon:'slipstream', f1:'apex', jdm:'endurance', race:'chrono', roadbook:'endurance', azure:'apex', mint:'air', coral:'heritage' })) {
     assert.equal(getTheme(id).id, target)

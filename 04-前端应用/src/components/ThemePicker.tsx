@@ -57,7 +57,7 @@ export default function ThemePicker({ themeId, onChange }: {
       <button type="button" className="theme-trigger" onClick={() => {setVisible(true); modal.current?.showModal()}}>
         <Thumbnail theme={current}/><span>{current.name}<small>更换主题</small></span><b>›</b>
       </button>
-      <dialog className="theme-dialog" ref={modal} aria-label="HUD 主题" onClose={() => setVisible(false)}
+      <dialog className="theme-dialog" ref={modal} aria-label="HUD 主题" onClose={e => { if (!e.currentTarget.open) setVisible(false) }}
         onClick={e => { if(e.target === modal.current) modal.current.close() }}>
         <header><h2>画面主题</h2><button type="button" aria-label="关闭主题" onClick={() => modal.current?.close()}>关闭 ×</button></header>
         <div className="theme-grid">{visible && THEMES.map(t => <button key={t.id} type="button" aria-pressed={t.id === themeId}

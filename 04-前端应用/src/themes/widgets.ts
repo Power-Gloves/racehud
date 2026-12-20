@@ -1,3 +1,4 @@
+import { inertia } from './inertia'
 import { trackProjection, stats } from './stats'
 import { lapClock } from './../telemetry/session'
 /**
@@ -452,7 +453,7 @@ function drawLapRow(
   }
 }
 
-/** G 球：圆心代表静止，点位置代表当前 G 向量；外圈"环形进度"表示当前合 G 占数据集最大 G 的比例 */
+/** G 球：圆心代表静止，点位置代表惯性方向；外圈"环形进度"表示当前合 G 占数据集最大 G 的比例 */
 export function drawGForceBall(
   ctx: CanvasRenderingContext2D,
   box: Box,
@@ -527,8 +528,9 @@ export function drawGForceBall(
   ctx.restore()
 
   // 5. 当前 G 点位置（双层圆点）
-  const dx = Math.max(-1, Math.min(1, gLat / maxG)) * r
-  const dy = Math.max(-1, Math.min(1, -gLong / maxG)) * r
+  const ball = inertia(gLat, gLong)
+  const dx = Math.max(-1, Math.min(1, ball.x / maxG)) * r
+  const dy = Math.max(-1, Math.min(1, ball.y / maxG)) * r
   ctx.save()
   ctx.fillStyle = skin.accentColor
   ctx.globalAlpha = 0.3

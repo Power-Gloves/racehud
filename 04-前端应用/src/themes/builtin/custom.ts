@@ -1,3 +1,4 @@
+import { inertia } from '../inertia'
 import { trackProjection, stats, cornerAt } from '../stats'
 import { lapClock } from '../../telemetry/session'
 /**
@@ -484,12 +485,9 @@ function drawCustomSpeedGauge(
 
   // 更新极值并记录痕迹 - 已禁用渐隐效果
   const MAX_G = 3
-  const gLatNorm = -gLat / MAX_G  // 横向G力（反向）
-  const gLongNorm = -gLong / MAX_G // 纵向G力（反向）
-  
-  // G力点（青色双层圆圈）- 在痕迹之上绘制
-  const dotX = cx + gLatNorm * gBallR * 0.8
-  const dotY = cy + gLongNorm * gBallR * 0.8
+  const ball = inertia(gLat, gLong)
+  const dotX = cx + ball.x / MAX_G * gBallR * 0.8
+  const dotY = cy + ball.y / MAX_G * gBallR * 0.8
   
   // 外圈（深色）
   ctx.save()

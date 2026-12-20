@@ -1,3 +1,4 @@
+import { inertia } from '../themes/inertia'
 import { memo, useMemo } from 'react'
 import type { Track } from '../tracks/coordinates'
 import type { Sample } from '../types'
@@ -113,9 +114,10 @@ export function MiniMap({
 const Cloud = memo(({ samples }: { samples: Sample[] }) => {
   const dots = useMemo(
     () =>
-      samples.filter((_, i) => i % Math.ceil(samples.length / 5000) === 0).map((s, i) => (
-        <circle key={i} cx={s.gLat * 36} cy={-s.gLong * 36} r="1.35" />
-      )),
+      samples.filter((_, i) => i % Math.ceil(samples.length / 5000) === 0).map((s, i) => {
+        const { x, y } = inertia(s.gLat, s.gLong)
+        return <circle key={i} cx={x * 36} cy={y * 36} r="1.35" />
+      }),
     [samples],
   )
   return (
@@ -131,6 +133,8 @@ export function GPlot({
   samples: Sample[]
   sample: Sample
 }) {
+  const { x, y } = inertia(sample.gLat, sample.gLong)
+  const scale = 36 / Math.max(1, Math.hypot(x, y) / 1.5)
   return (
     <svg
       className="ml-gplot"
@@ -155,14 +159,8 @@ export function GPlot({
         1G
       </text>
       <circle
-        cx={
-          (sample.gLat * 36) /
-          Math.max(1, Math.hypot(sample.gLat, sample.gLong) / 1.5)
-        }
-        cy={
-          (-sample.gLong * 36) /
-          Math.max(1, Math.hypot(sample.gLat, sample.gLong) / 1.5)
-        }
+        cx={x * scale}
+        cy={y * scale}
         r="4"
         fill="#ffcb54"
         stroke="#fff"

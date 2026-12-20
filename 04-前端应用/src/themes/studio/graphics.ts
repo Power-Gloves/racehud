@@ -1,3 +1,4 @@
+import { inertia } from '../inertia'
 import type { HudFrame } from '../types';
 import type { Sample } from '../../types';
 export const ink = '#10171d';
@@ -110,7 +111,7 @@ export function map(c: CanvasRenderingContext2D, f: HudFrame, x: number, y: numb
         c.stroke();
     }
 }
-export function gforce(c: CanvasRenderingContext2D, f: HudFrame, x: number, y: number, r: number, color = white) {
+export function gforce(c: CanvasRenderingContext2D, f: HudFrame, x: number, y: number, r: number, color = white, dotRadius = 6) {
     c.save();
     c.beginPath();
     c.arc(x, y, r + 5, 0, Math.PI * 2);
@@ -129,10 +130,10 @@ export function gforce(c: CanvasRenderingContext2D, f: HudFrame, x: number, y: n
     c.globalAlpha = 1;
     const clamp = (n: number) => Number.isFinite(n) ? Math.max(-2, Math.min(2, n)) : 0;
     if (f.current && Number.isFinite(f.current.gLat) && Number.isFinite(f.current.gLong)) {
-        const gx = clamp(f.current.gLat), gy = clamp(f.current.gLong);
+        const { x: gx, y: gy } = inertia(clamp(f.current.gLat), clamp(f.current.gLong));
         const length = Math.max(2, Math.hypot(gx, gy));
         c.beginPath();
-        c.arc(x + gx / length * r, y - gy / length * r, 6, 0, Math.PI * 2);
+        c.arc(x + gx / length * r, y + gy / length * r, dotRadius, 0, Math.PI * 2);
         c.fillStyle = color;
         c.fill();
     }

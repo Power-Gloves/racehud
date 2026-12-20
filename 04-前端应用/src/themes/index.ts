@@ -7,6 +7,7 @@
  *   完成。零其它代码改动。
  */
 import { minimalTheme } from './builtin/minimal'
+import { steeringThemes } from './studio/steeringThemes'
 import { studioThemes } from './studio/themes'
 import { collection } from './studio/collection'
 import { customTheme, customNoLapTheme } from './builtin/custom'
@@ -14,6 +15,7 @@ import type { Theme } from './types'
 
 export const THEMES: Theme[] = [
   minimalTheme,
+  ...steeringThemes,
   ...collection,
   ...studioThemes,
   customTheme,
@@ -21,6 +23,7 @@ export const THEMES: Theme[] = [
 ]
 
 export const descriptions: Record<string, string> = {
+    sprint: '模拟转向 · 冲刺灯带', tide: '模拟转向 · 速度曲线', touring: '模拟转向 · 机械表盘',
     minimal: '速度、圈榜与 G 值', apex: '蓝白赛事转播', chrono: '琥珀机械仪表', air: '薄荷绿无框底栏',
     endurance: '侧边计时与速度曲线', slipstream: '荧光速度刻度', heritage: '复古赛车计时牌',
     custom: '组合仪表和弯道速度', 'custom-no-lap': '组合仪表与线路',
