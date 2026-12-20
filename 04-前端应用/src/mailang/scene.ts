@@ -352,6 +352,7 @@ export function createTrack(
     }
     return {
       lab,
+      ground,
       vehicle,
       kart,
       trail,
@@ -553,10 +554,22 @@ export function createTrack(
           car.trail.material.uniforms.viewport.value.set(w, h),
         )
       }
-      const restoreLight = movieLighting(scene, scenery, span, renderer.capabilities.maxTextureSize)
+      const restoreLight = movieLighting(scene, scenery, span, renderer.capabilities.maxTextureSize, circuit)
+      // 两车复用同一张柔边接触阴影，避免次车底下出现硬边黑盘。
+      const shadows = actors.slice(1).map(({ ground }) => {
+        const previous = ground.material
+        ground.material = previous.clone()
+        ground.material.map = lights.contactMap
+        ground.material.opacity = 0.78
+        return () => {
+          ground.material.dispose()
+          ground.material = previous
+        }
+      })
       filming = true
       controls.enabled = false
       function restore() {
+        shadows.forEach(reset => reset())
         restoreLight()
         filming = false
         controls.enabled = true

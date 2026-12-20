@@ -402,5 +402,5 @@ export function buildCircuit(scene: T.Scene, anisotropy: number, track: Track) {
     )
   })
   scene.add(leaves, shadows)
-  return { height, dispose: () => textures.forEach((t) => t.dispose()) }
+  return { height, grass, asphalt, dispose: () => textures.forEach((t) => t.dispose()) }
 }

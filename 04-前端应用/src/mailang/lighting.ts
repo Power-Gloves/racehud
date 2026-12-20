@@ -1,3 +1,4 @@
+import { surfaceMap } from './surfaceMap'
 import * as T from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import type { Wheels } from './motion'
@@ -89,6 +90,7 @@ export function lighting(
   const pos = floor.attributes.position
   const offset = new T.Vector3(3.8, 5, 3.2)
   return {
+    contactMap: tex,
     update(p: T.Vector3, yaw: number, wheels: Wheels) {
       contact.position.set(p.x, 0, p.z)
       contact.rotation.y = yaw
@@ -186,10 +188,17 @@ export function lens(renderer: T.WebGLRenderer) {
 }
 
 // 导出时在世界坐标中固定光源和阴影纹理，镜头移动时不会带着地面阴影游动。
-export function movieLighting(scene: T.Scene, scenery: T.Mesh[], span: number, maxSize: number) {
-  const sun = new T.DirectionalLight(0xffe0bc, 4.2)
+export function movieLighting(scene: T.Scene, scenery: T.Mesh[], span: number, maxSize: number,
+  surfaces: { grass: T.CanvasTexture; asphalt: T.CanvasTexture },
+) {
+  const maps = new Map<T.Texture, T.Texture>()
+  for (const source of [surfaces.grass, surfaces.asphalt]) {
+    const map = surfaceMap(source, source === surfaces.asphalt)
+    if (map !== source) maps.set(source, map)
+  }
+  const sun = new T.DirectionalLight(0xffefdb, 4.2)
   sun.castShadow = true
-  sun.position.set(span, span * 0.55, span * 0.48)
+  sun.position.set(span, span * 0.60, span * 0.65)
   const reach = span * 0.71
   Object.assign(sun.shadow.camera, {
     left: -reach, right: reach, top: reach, bottom: -reach, near: 1, far: span * 2.4,
@@ -199,22 +208,23 @@ export function movieLighting(scene: T.Scene, scenery: T.Mesh[], span: number, m
   sun.shadow.mapSize.set(size, size)
   sun.shadow.normalBias = 0.025
   sun.shadow.bias = -0.00008
-  const sky = new T.HemisphereLight(0xcbe3ff, 0x867565, 1.08)
+  const sky = new T.HemisphereLight(0xc1d9ff, 0x947d72, 0.84)
   const previous = scene.children.filter(o => o instanceof T.Light || (o instanceof T.Mesh && o.material instanceof T.ShadowMaterial))
   const intensity = scene.environmentIntensity
-  scene.environmentIntensity = 0.38
+  scene.environmentIntensity = 0.47
   scene.remove(...previous)
   scene.add(sun, sky)
   const reset = scenery.map(mesh => {
     const { material, castShadow, receiveShadow } = mesh
     if (material instanceof T.MeshBasicMaterial && !material.transparent) {
       if (!mesh.geometry.hasAttribute('normal')) mesh.geometry.computeVertexNormals()
-      const pavement = material.map && mesh.geometry.type !== 'PlaneGeometry'
+      const pavement = material.map === surfaces.asphalt
+      const map = material.map && (maps.get(material.map) ?? material.map)
       mesh.material = new T.MeshStandardMaterial({
-        color: material.color, map: material.map, side: material.side,
-        vertexColors: material.vertexColors, roughness: pavement ? 0.84 : 0.96,
-        bumpMap: pavement ? material.map : null, bumpScale: 0.045,
-        envMapIntensity: pavement ? 0.23 : 0.08,
+        color: material.color, map, side: material.side,
+        vertexColors: material.vertexColors, roughness: pavement ? 0.99 : 0.96,
+        bumpMap: pavement ? map : null, bumpScale: 0.032,
+        envMapIntensity: pavement ? 0.07 : 0.06,
       })
     }
     if (!Array.isArray(material) && !material.transparent) {
@@ -227,6 +237,7 @@ export function movieLighting(scene: T.Scene, scenery: T.Mesh[], span: number, m
     }
   })
   return () => {
+    maps.forEach(map => map.dispose())
     reset.forEach(restore => restore())
     scene.remove(sun, sky)
     scene.add(...previous)
