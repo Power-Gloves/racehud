@@ -6,7 +6,9 @@ import { createPortal } from 'react-dom'
 import type { Sample } from '../types'
 import { interpolateSampleAt } from '../telemetry/laps'
 import { compareTimeAt, type ComparableLap } from '../telemetry/lapCompare'
-import { analysisAt, buildLapAnalysis } from '../telemetry/lapAnalysis'
+import { analysisAt } from '../telemetry/lapAnalysis'
+import { videoSectors, type VideoSector } from '../tracks/videoSectors'
+import { SectorPanel } from './SectorPanel'
 import LapComparisonChart from './LapComparisonChart'
 import { useComparePlayback } from '../hooks/useComparePlayback'
 import './lapCompare.css'
@@ -14,6 +16,7 @@ import './lapCompare.css'
 interface Props {
   videoUrl: string
   laps: ComparableLap[]
+  samples: Sample[]
   unit: 'kph' | 'mph'
   onClose: () => void
   onTrack: () => void
@@ -21,15 +24,23 @@ interface Props {
 
 const COLORS = ['#59b5ff', '#fb923c'] as const
 
-export default function LapCompare({ videoUrl, laps, unit, onClose, onTrack }: Props) {
+export default function LapCompare({ videoUrl, laps, samples, unit, onClose, onTrack }: Props) {
   const [firstNum, setFirstNum] = useState(laps[0]?.lap.lapNum)
   const [secondNum, setSecondNum] = useState(laps[1]?.lap.lapNum)
   const first = laps.find(l => l.lap.lapNum === firstNum) ?? laps[0]
   const second = laps.find(l => l.lap.lapNum === secondNum) ?? laps.find(l => l !== first)
   const pair = useMemo(() => first && second ? [first, second] as const : null, [first, second])
-  const analysis = useMemo(() => pair ? buildLapAnalysis(pair[0], pair[1]) : null, [pair])
+  const result = useMemo(() => pair ? videoSectors(pair, samples) : null, [pair, samples])
+  const analysis = result?.analysis ?? null
   const { elapsed, ready, setReady, playing, setPlaying, playError, setPlayError, setMode, videos, elapsedRef, positionMode, maxTime, cursor, times, timesAt, seek } = useComparePlayback(pair, analysis)
 
+  const rows = result?.rows
+  const active = rows?.find(r => elapsed < r.end) ?? rows?.[rows.length - 1]
+  function jump(time: number) {
+    setPlaying(false)
+    setMode('position')
+    seek(time, 'position')
+  }
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.repeat && !event.defaultPrevented && !event.isComposing) onClose() }
     window.addEventListener('keydown', onKey)
@@ -114,10 +125,14 @@ export default function LapCompare({ videoUrl, laps, unit, onClose, onTrack }: P
             </div>
             {playError && <p className="mt-2 text-sm text-amber-300">{playError}</p>}
             {analysis?.points.length && analysis.warning ? <p className="mt-2 text-xs text-amber-300">{analysis.warning}</p> : null}
+            {!active && result && analysis?.alignment === 'position' && <p className="mt-2 text-sm text-amber-300">{result.source}</p>}
           </div>
-          <div className="compare-analysis-grid">
-            <RouteCompare pair={pair} times={times} />
-            {analysis && <LapComparisonChart analysis={analysis} cursor={cursor} unit={unit} onSeekDistance={distance => { const point = analysisAt(analysis, distance); if (point) { setPlaying(false); setMode('position'); seek(point.timeA, 'position') } }} />}
+          <div className="compare-analysis-grid" data-sectors={!!active}>
+            <RouteCompare pair={pair} times={times} active={active} />
+            {analysis && <LapComparisonChart analysis={analysis} cursor={cursor} unit={unit}
+              sector={active} onSeekDistance={distance => { const point = analysisAt(analysis, distance); if (point) jump(point.timeA) }} />}
+            {active && result && <SectorPanel key={firstNum + '-' + secondNum} rows={result.rows}
+              source={result.source} active={active} unit={unit} jump={jump} />}
           </div>
         </>}
       </div>
@@ -125,7 +140,7 @@ export default function LapCompare({ videoUrl, laps, unit, onClose, onTrack }: P
   )
 }
 
-function RouteCompare({ pair, times }: { pair: readonly [ComparableLap, ComparableLap]; times: readonly [number, number] }) {
+function RouteCompare({ pair, times, active }: { pair: readonly [ComparableLap, ComparableLap]; times: readonly [number, number]; active?: VideoSector }) {
   const map = useMemo(() => {
     const points = pair.flatMap(l => l.samples)
     let minLat = Infinity, maxLat = -Infinity, minLng = Infinity, maxLng = -Infinity
@@ -154,6 +169,16 @@ function RouteCompare({ pair, times }: { pair: readonly [ComparableLap, Comparab
     const project = (s: Sample) => { const p = xy(s); return { x: 180 + (p.x - (minX + maxX) / 2) * scale, y: 155 + (p.y - (minY + maxY) / 2) * scale } }
     return { paths: pair.map(l => l.samples.map((s, i) => { const p = project(s); return `${i ? 'L' : 'M'}${p.x.toFixed(1)},${p.y.toFixed(1)}` }).join(' ')), project, rotated }
   }, [pair])
+  const highlight = useMemo(() => {
+    if (!active) return
+    const { samples, lap } = pair[0]
+    const start = lap.startT + active.start * 1000, end = lap.startT + active.end * 1000
+    return [interpolateSampleAt(samples, start)!, ...samples.filter(p => p.t > start && p.t < end),
+      interpolateSampleAt(samples, end)!].map(s => {
+      const p = map.project(s)
+      return p.x + ',' + p.y
+    }).join(' ')
+  }, [active, map, pair])
   const difference = pair[1].samples[pair[1].samples.length-1].distance - pair[1].samples[0].distance
     - (pair[0].samples[pair[0].samples.length-1].distance - pair[0].samples[0].distance)
   return <section className="compare-panel compare-map-panel">
@@ -166,6 +191,7 @@ function RouteCompare({ pair, times }: { pair: readonly [ComparableLap, Comparab
     <div className="compare-map-surface">
     <svg viewBox="0 0 360 310" className="compare-map" role="img" aria-label="两圈行车线叠加图">
       <path d={map.paths[0]} fill="none" stroke="#ffffff19" strokeWidth="11" strokeLinejoin="round" />
+      {highlight && <polyline points={highlight} fill="none" stroke="#fff" opacity=".55" strokeWidth="14" strokeLinejoin="round" strokeLinecap="round" />}
       <path d={map.paths[0]} fill="none" stroke={COLORS[0]} strokeWidth="3" strokeLinejoin="round" opacity=".85" />
       <path d={map.paths[1]} fill="none" stroke={COLORS[1]} strokeWidth="3" strokeLinejoin="round" opacity=".85" />
       {pair.map((lap, i) => {

@@ -6,6 +6,8 @@ import { compileTrack } from '../src/tracks/matcher'
 import { locate } from '../src/tracks/position'
 import { catalog, identify, defaultDevice } from '../src/tracks/catalog'
 import { prepareReplay } from '../src/mailang/replay'
+import { videoSectors } from '../src/tracks/videoSectors'
+import { analysisAt } from '../src/telemetry/lapAnalysis'
 import { registerLaps } from '../src/mailang/registration'
 function test(name: string, run: () => void) {
   run()
@@ -230,7 +232,7 @@ import {
   type Run,
 } from '../src/tracks/sessions'
 import { race, passes } from '../src/tracks/race'
-import { sectors, review } from '../src/tracks/sectors'
+import { sectors, review, sectorAt, lapPeak } from '../src/tracks/sectors'
 import { catalog } from '../src/tracks/catalog'
 import { chiyuan, branchMatch } from '../src/tracks/chiyuan'
 import { sessionTranslation } from '../src/mailang/chiyuanCalibration'
@@ -686,6 +688,28 @@ const makeRuns = (d: Driver) =>
 const aRuns = makeRuns(aDriver),
   bRuns = makeRuns(bDriver),
   cRuns = makeRuns(cDriver)
+test('双圈视频与三维共用弯道边界，各段秒差之和等于整圈差，点击入口同步 A 和 B', () => {
+  const a = aRuns[0], b = bRuns[0]
+  const { analysis, rows, source } = videoSectors([a.item, b.item], aDriver.samples, [custom])
+  assert.equal(source, custom.track.name)
+  assert.ok(rows.length > 1)
+  const expected = review(sectors(custom, a.axis.origin), [a, b], [a, b])
+  assert.deepEqual(rows.map(r => r.delta), expected.rows.map(r => r.delta))
+  assert.ok(Math.abs(rows.reduce((sum, r) => sum + r.delta, 0) - (b.axis.duration - a.axis.duration)) < 1e-6)
+  for (const row of rows) {
+    const point = analysisAt(analysis, row.start, 'timeA')!
+    assert.ok(Math.abs(point.timeB - b.axis.timeAt(row.s.start)) < 1e-6)
+  }
+})
+test('视频分段未匹配场地时标注估算，GPS 中断时不推测分段', () => {
+  const a = aRuns[0].item, b = bRuns[0].item
+  const { rows, source } = videoSectors([a, b], aDriver.samples, [])
+  assert.equal(source, 'GPS 估算')
+  assert.ok(rows.length > 1)
+  assert.ok(Math.abs(rows.reduce((sum, r) => sum + r.delta, 0) - (b.lap.lapTime - a.lap.lapTime)) < 1e-6)
+  const gap = { ...b, samples: b.samples.filter((_, i) => i < 15 || i > 30) }
+  assert.equal(videoSectors([a, gap], aDriver.samples, []).rows.length, 0)
+})
 test('自定义场地可复用，方向和范围校验防止错配', () => {
   assert.equal(identify(aDriver.samples, [...catalog, custom]), custom)
   assert.equal(identify(aDriver.samples), undefined)
@@ -750,6 +774,16 @@ test('分段覆盖整圈，损失之和还原圈速差，理论成绩按车手�
   assert.ok(Math.abs(data.rows.reduce((v, r) => v + r.delta, 0) - 7.2) < 0.001)
   assert.ok(Math.abs(data.theory[0] - 36) < 0.001)
   assert.ok(Math.abs(data.theory[1] - 43.2) < 0.001)
+})
+test('双车读数按各自里程切段，过线保留末段，极速只统计所选圈', () => {
+  const sections = sectors(custom, 0)
+  const { rows } = review(sections, [aRuns[0], bRuns[0]], [...aRuns, ...bRuns])
+  assert.equal(sectorAt(rows, 0), rows[0])
+  assert.equal(sectorAt(rows, sections[0].end), rows[1])
+  assert.equal(sectorAt(rows, custom.length), rows.at(-1))
+  const r = aRuns[0]
+  const samples = [30, 65.5, NaN, 43].map(speed => ({...r.item.samples[0], speed}))
+  assert.equal(lapPeak({...r, item: {...r.item, samples}}), 65.5)
 })
 const grid = (...all: Run[][]) => all.map((runs) => ({ runs, first: 0 }))
 test('连续比赛使用场次轨迹，不把单圈平移带到下一次过线', () => {

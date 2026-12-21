@@ -25,7 +25,7 @@ export function useTelemetry() {
   return {
     data: source?.prepared.data ?? null,
     finishLine: source?.prepared.finishLine ?? null,
-    crossings: source?.prepared.crossings ?? 0,
+    gateSource: source,
     autoLapPos: source?.autoLapPos ?? null,
     fileLine: source?.fileLine ?? false,
     loadData, updateGate, unloadData: () => setSource(null),

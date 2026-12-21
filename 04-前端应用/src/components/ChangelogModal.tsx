@@ -7,7 +7,7 @@ interface Props {
   onClose: () => void
 }
 
-const images = import.meta.glob<string>('./history/*.jpg', {
+const images = import.meta.glob<string>('./history/*.{jpg,png}', {
   eager: true,
   query: '?url',
   import: 'default',
@@ -22,6 +22,32 @@ const dimensions: Record<string, [number, number]> = {
   '2.0.0': [960, 540],
 }
 const releases = [
+  {
+    version: '3.1.1',
+    date: '2026-12-21',
+    title: '视频提取 VBO 与逐弯对比',
+    icon: '◩',
+    items: [
+      'GoPro 和 DJI 遥控器原片可直接读取有效的内嵌 GPS。',
+      '点击素材卡上的「导出 VBO」，单独保存整段视频的定位数据。',
+      '原片配回同一份 VBO，逐点核对后沿用原片时间。',
+      '起跑线改为独立入口，可在地图上选点、放大和查看过线次数。',
+      '支持沿走线微调 1 米或 0.1 米，应用后重新分圈。',
+      '修复点击圈卡后偶尔跳回上一圈的问题。',
+      '双圈视频下方新增分段复盘，逐弯、逐直道列出 A/B 用时和快慢。',
+      '按差值排序，点选路段联动两路视频、走线和曲线。',
+      '查看入弯、最低和出弯速度。未匹配到赛道时标明 GPS 估算。',
+      '支持直接对比两份 GPS 日志，无视频时显示分段速度和 G 值。',
+      '新增赤鸢四种布局与郑州超级马力，优化三维跟车和双车镜头。',
+      '新增三套方向盘主题，统一 G 球方向，兼容 loopdata 格式 DLAP。',
+      '优化手机选片，修复部分移动端导出 MP4 黑屏或丢失 GPS 的问题。',
+    ],
+    shots: [
+      { src: images['./history/vbo.png'], label: '单独导出 VBO' },
+      { src: images['./history/gate.png'], label: '地图调整起跑线' },
+      { src: images['./history/video-sector.png'], label: '逐弯对比' },
+    ],
+  },
   {
     version: '3.1.0',
     date: '2026-12-18',
@@ -344,7 +370,7 @@ function History({ onClose }: Pick<Props, 'onClose'>) {
             </div>
             <div>
               <h2 className="text-lg sm:text-2xl font-bold text-white">
-                RaceHUD v3.1.0
+                RaceHUD v{releases[0].version}
               </h2>
               <p className="text-sm text-orange-100">
                 素材管理 · 时间轴 · 赛道复盘
@@ -437,10 +463,10 @@ function History({ onClose }: Pick<Props, 'onClose'>) {
                     </a>
                   ))}
                 </div>
-                {!i && (
+                {(version === '3.1.0' || !i) && (
                   <a
                     className="inline-block mt-3 text-blue-300 hover:underline"
-                    href="https://github.com/Power-Gloves/racehud/releases/tag/v3.1.0"
+                    href={'https://github.com/Power-Gloves/racehud/releases/tag/v' + version}
                     target="_blank"
                     rel="noopener noreferrer"
                   >

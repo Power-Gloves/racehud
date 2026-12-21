@@ -98,7 +98,6 @@ export function Race({
         }
       }),
       target,
-      false,
     )
   }, [grid, time, target, look])
   useEffect(() => {

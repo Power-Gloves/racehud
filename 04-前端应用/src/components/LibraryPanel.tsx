@@ -20,6 +20,7 @@ interface Props {
   onFiles: (files: FileList) => void
   removeVideo: () => void
   removeLog: () => void
+  exportVbo?: () => void
 }
 
 export default function LibraryPanel({
@@ -35,6 +36,7 @@ export default function LibraryPanel({
   onFiles,
   removeVideo,
   removeLog,
+  exportVbo,
 }: Props) {
   const hint = !loading && !data && (log ? '请更换或移除 GPS 日志' : video ? '仅预览 · 请添加 DLAP 或 VBO' : null)
   return (
@@ -87,6 +89,16 @@ export default function LibraryPanel({
         {(log || data) && (
           <Asset
             label={log ? 'GPS 日志' : '内嵌 GPS'}
+            action={exportVbo && (
+              <button className="asset-vbo" type="button" onClick={exportVbo}
+                title="单独下载整段视频的 GPS 轨迹">
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none"
+                  stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 3v12m-5-5 5 5 5-5M3 15v4q0 2 2 2h14q2 0 2-2v-4" />
+                </svg>
+                导出 VBO
+              </button>
+            )}
             file={log}
             remove={log ? removeLog : undefined}
             detail={
@@ -345,12 +357,14 @@ const Summary = memo(function Summary({
 
 function Asset({
   label,
+  action,
   file,
   detail,
   remove,
   children,
 }: {
   label: string
+  action?: React.ReactNode
   file: File | null
   detail: string
   remove?: () => void
@@ -377,7 +391,7 @@ function Asset({
           {file.name}
         </div>
       )}
-      <small>{detail}</small>
+      {action ? <div className="asset-actions"><small>{detail}</small>{action}</div> : <small>{detail}</small>}
     </section>
   )
 }

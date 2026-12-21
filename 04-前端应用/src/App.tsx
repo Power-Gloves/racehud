@@ -1,7 +1,8 @@
 import { ModeHeader } from './components/ModeHeader'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useFilmstrip } from './components/filmstrip'
-import { selectMedia } from './telemetry/media'
+import { isGpsPair, selectMedia } from './telemetry/media'
+import { lapSeekTime } from './telemetry/time'
 import type { VideoFile, Sample } from './types'
 import { Icon } from './mailang/Instruments'
 import { StageActivity } from './components/StageActivity'
@@ -13,10 +14,13 @@ import LibraryPanel from './components/LibraryPanel'
 import SettingsPanel, { useDefaultSettings } from './components/SettingsPanel'
 import HudCanvas from './components/HudCanvas'
 import ChangelogModal from './components/ChangelogModal'
+const GpsCompare = lazy(() => import('./mailang/GpsCompare'))
 const Studio = lazy(() => import('./mailang/Studio'))
-import LapCompare from './components/LapCompare'
+const LapCompare = lazy(() => import('./components/LapCompare'))
 import { createSession } from './telemetry/session'
 import { exportPlan } from './export/plan'
+import { downloadFile } from './export/download'
+import { videoVbo } from './export/vbo'
 import './workspace.css'
 import './refresh.css'
 import { HUD_W, HUD_H } from './themes/layout'
@@ -27,11 +31,11 @@ import { usePairing } from './hooks/usePairing'
 import { createStartLightsCue } from './themes/startLights'
 import { getComparableLaps } from './telemetry/lapCompare'
 
-const VERSION = 'v3.1.0'
+const VERSION = 'v3.1.1'
 
 export default function App() {
   const navigate = usePageTransition()
-  const { data, finishLine, crossings, fileLine, autoLapPos, loadData, updateGate, unloadData } = useTelemetry()
+  const { data, finishLine, gateSource, fileLine, autoLapPos, loadData, updateGate, unloadData } = useTelemetry()
   const [error, setError] = useState<string | null>(null)
   const [video, setVideo] = useState<VideoFile | null>(null)
   const [videoMeta, setVideoMeta] = useState<{ duration: number; width: number; height: number } | null>(null)
@@ -79,6 +83,15 @@ export default function App() {
   const [studio, setStudio] = useState(() => ['#mailang-local', '#tracks'].includes(location.hash))
   const [entryTime, setEntryTime] = useState<number>()
   const [compareOnEntry, setCompareOnEntry] = useState(false)
+  const [compareFiles, setCompareFiles] = useState<File[]>()
+  function openGpsCompare(files: File[] = []) {
+    videoRef.current?.pause()
+    setDragHover(false)
+    navigate('compare', () => {
+      setStudio(false)
+      setCompareFiles(files)
+    })
+  }
   const workspace = useRef<HTMLDivElement>(null)
   function openStudio(compare = false) {
     setCompareOnEntry(compare)
@@ -86,6 +99,7 @@ export default function App() {
     player?.pause()
     setEntryTime(video && player ? player.currentTime : undefined)
     navigate(compare ? 'compare' : 'track', () => {
+      setCompareFiles(undefined)
       setShowLapCompare(false)
       setStudio(true)
     })
@@ -93,10 +107,22 @@ export default function App() {
   const [showLapCompare, setShowLapCompare] = useState(false)
 
   useEffect(() => {
-    workspace.current?.toggleAttribute('inert', studio || showLapCompare)
-  }, [studio, showLapCompare])
+    workspace.current?.toggleAttribute('inert', studio || !!compareFiles || showLapCompare)
+  }, [studio, compareFiles, showLapCompare])
 
-  const strip = useFilmstrip(video?.file, exporting || syncing || loading || studio || showLapCompare)
+  const strip = useFilmstrip(video?.file, exporting || syncing || loading || studio || !!compareFiles || showLapCompare)
+  function exportVbo() {
+    if (!video || log || !gateSource || busy) return
+    setError(null)
+    try {
+      const filename = video.name.replace(/\.[^.]+$/, '') + '.vbo'
+      const text = videoVbo(gateSource.raw)
+      downloadFile(new Blob([text], { type: 'application/octet-stream' }), filename)
+      setSyncMsg('已生成 VBO · ' + filename)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '无法导出 VBO')
+    }
+  }
   async function handleExport() {
     if (!video || !data || !videoMeta || !plan || exporting || syncing || loading) return
     const { startSec, endSec, name, outputWidth, outputHeight } = plan
@@ -390,7 +416,12 @@ export default function App() {
 
   function importFiles(files: FileList) {
     if (exporting) return
-    const selection = selectMedia(Array.from(files))
+    const picked = Array.from(files)
+    if (isGpsPair(picked)) {
+      if (!busy) openGpsCompare(picked)
+      return
+    }
+    const selection = selectMedia(picked)
     if ('error' in selection) {
       setError(selection.error)
       return
@@ -427,12 +458,13 @@ export default function App() {
             context={<button title="查看更新说明" className="version" onClick={() => setShowChangelog(true)}>{VERSION}</button>}
             track={busy ? undefined : () => openStudio()}
             trackTitle={data ? '赛道复盘' : '打开赛道库'}
-            compare={busy || !(videoCompare || gpsCompare) ? undefined : () => {
+            compare={busy ? undefined : () => {
               if (gpsCompare) return openStudio(true)
+              if (!videoCompare) return openGpsCompare()
               videoRef.current?.pause()
               navigate('compare', () => setShowLapCompare(true))
             }}
-            compareTitle={videoCompare ? '双圈视频对比' : gpsCompare ? '三维双车对比' : '导入完整圈的 GPS 日志或有两圈 GPS 的视频'}
+            compareTitle={videoCompare ? '双圈视频对比' : gpsCompare ? '三维双车对比' : '选择 GPS 日志进行对比'}
           >
             <button disabled={exporting} aria-expanded={libraryVisible} onClick={() => setLibraryVisible(visible => !visible)}><Icon name="folder" />素材管理</button>
           </ModeHeader>
@@ -443,6 +475,7 @@ export default function App() {
                   data={data}
                   video={video}
                   log={log}
+                  exportVbo={video && !log && data && !loading ? exportVbo : undefined}
                   loading={loading}
                   error={error}
                   info={strip.info} meta={videoMeta} laps={baseLaps}
@@ -479,8 +512,10 @@ export default function App() {
                   seconds={plan && plan.endSec - plan.startSec}
                   phase={phase}
                   rangeLabel={rangeError ?? (plan ? (plan.partial ? '片段 · ' : '') + plan.startSec.toFixed(2) + ' – ' + plan.endSec.toFixed(2) + ' 秒' : undefined)}
-                  hasFileLine={!!data?.meta.fileLine} fileLine={fileLine} crossings={crossings}
-                  onFileLine={() => changeGate(null, true)}
+                  gate={gateSource && {
+                    source: gateSource, time: gpsTimeAtPlayhead,
+                    pause: () => videoRef.current?.pause(), apply: changeGate,
+                  }}
                   settings={settings}
                   onChange={setSettings}
                   onExport={handleExport}
@@ -490,9 +525,6 @@ export default function App() {
                   onCancelExport={cancelExport}
                   themeId={themeId}
                   onThemeChange={setThemeId}
-                  autoLapEnabled={!!data}
-                  autoLapPos={autoLapPos}
-                  onAutoLapPosChange={changeGate}
                   laps={laps}
                   videoDuration={videoMeta?.duration}
                 />
@@ -502,6 +534,7 @@ export default function App() {
             {/* 时间轴与圈选择 */}
             {data && <div className="work-timeline" aria-disabled={exporting}>
                 <Timeline
+                  relativeTime={data.meta.relativeTime}
                   dataStartT={data.meta.startTime}
                   dataEndT={data.meta.endTime}
                   samples={data.samples}
@@ -524,9 +557,7 @@ export default function App() {
                   syncing={syncing || loading}
                   onJumpToLap={(lap) => {
                     if (lap) {
-                      const gpsTarget = lap.startT
-                      const targetT = gpsTarget - data.meta.startTime + dataOffsetMs
-                      onPlayheadChange(targetT)
+                      onPlayheadChange(lapSeekTime(lap.startT, data.meta.startTime, dataOffsetMs, !!video))
                     } else {
                       onPlayheadChange(dataOffsetMs)
                     }
@@ -550,7 +581,11 @@ export default function App() {
 
       {/* 分析页与拖放 */}
       <Suspense fallback={<TrackLoading />}>
+        {compareFiles && <GpsCompare files={compareFiles}
+          work={() => navigate('work', () => setCompareFiles(undefined))}
+          track={() => openStudio()} />}
         {studio && <Studio
+          onCompare={() => openGpsCompare()}
           initialVideoSec={entryTime}
           initialCompare={compareOnEntry}
           useTrackGate={data?.meta.deltaSource === 'gps' && autoLapPos === null && !fileLine}
@@ -569,10 +604,10 @@ export default function App() {
             setStudio(false)
           }}
         />}
-      </Suspense>
-      {showLapCompare && video && comparableLaps.length >= 2 && <LapCompare videoUrl={video.url} laps={comparableLaps} unit={settings.unit}
+      {showLapCompare && video && data && comparableLaps.length >= 2 && <LapCompare videoUrl={video.url} samples={data.samples} laps={comparableLaps} unit={settings.unit}
         onClose={() => navigate('work', () => setShowLapCompare(false))}
         onTrack={() => openStudio()} />}
+      </Suspense>
       {dragHover && (
         <div className="drop-zone absolute inset-0 bg-blue-500/10 border-4 border-dashed border-blue-400 pointer-events-none flex items-center justify-center z-50">
           <div className="text-2xl text-blue-300 font-bold">放手以导入文件</div>

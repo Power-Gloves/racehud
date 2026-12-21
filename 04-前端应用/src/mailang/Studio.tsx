@@ -27,6 +27,7 @@ import './studio.css'
 type Props = {
   initialVideoSec?: number
   initialCompare?: boolean
+  onCompare: () => void
   onLog?: (file: File) => Promise<void>
   logError?: string | null
   samples?: Sample[]
@@ -141,6 +142,7 @@ function Graph({
 export default function Studio({
   initialVideoSec,
   initialCompare,
+  onCompare,
   onLog,
   logError,
   samples,
@@ -521,7 +523,7 @@ export default function Studio({
           if (file) void importLog(file)
         }}
       >
-        <ModeHeader active="track" work={toWork} context={<span>赛道库</span>} />
+        <ModeHeader active="track" work={toWork} compare={onCompare} context={<span>赛道库</span>} />
         {chooser}
       </section>
     )
@@ -572,8 +574,8 @@ export default function Studio({
             <span>{layout?.track.name ?? (preferred ? '所选赛道与 GPS 不匹配' : '未匹配赛道')}</span>
           </button>
         }
-        compareTitle={canCompare ? '三维双车对比' : '需要匹配赛道并有完整圈'}
-        compare={!canCompare ? undefined : () => {
+        compareTitle={canCompare ? '三维双车对比' : '选择 GPS 日志进行对比'}
+        compare={!canCompare ? onCompare : () => {
           video.current?.pause()
           setSettingsOpen(false)
           setPlaying(false)

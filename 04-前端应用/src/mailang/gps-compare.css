@@ -1,0 +1,75 @@
+.gps-entry {
+  display: flex;
+  flex-direction: column;
+}
+.gps-body {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.gps-card {
+  width: min(100%, 540px);
+  padding: 24px;
+  border: 1px solid #ffffff14;
+  border-radius: 18px;
+  background: var(--panel);
+  box-shadow: 0 18px 44px #0003;
+}
+.gps-card h2 {
+  font-size: 20px;
+  font-weight: 650;
+}
+.gps-card p {
+  padding: 8px 0 20px;
+  line-height: 1.7;
+}
+.gps-card .gps-slot {
+  height: 58px;
+  width: 100%;
+  background: #19191b;
+  margin-bottom: 8px;
+  gap: 12px;
+  border-radius: 11px;
+}
+.gps-slot b {
+  background: #48a5ff;
+  color: #111318;
+  width: 25px;
+  height: 25px;
+  border-radius: 7px;
+  justify-content: center;
+}
+.gps-slot + .gps-slot b {
+  background: #ff913b;
+}
+.gps-slot span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+.gps-card output {
+  display: block;
+  padding-top: 8px;
+  color: #ffad89;
+  overflow-wrap: anywhere;
+}
+.gps-card footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 20px;
+  flex-wrap: wrap;
+}
+.gps-card footer button {
+  height: 35px;
+}
+.gps-card button.gps-go,
+.gps-card button.gps-go:enabled:hover {
+  background: #087fe9;
+  font-weight: 600;
+  padding: 0 18px;
+}

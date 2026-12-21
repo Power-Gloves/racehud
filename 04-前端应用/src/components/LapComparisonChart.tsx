@@ -5,11 +5,12 @@ import { analysisAt, type AnalysisPoint, type LapAnalysis } from '../telemetry/l
 interface Props {
   analysis: LapAnalysis
   cursor: AnalysisPoint | null
+  sector?: { start: number; end: number }
   unit: 'kph' | 'mph'
   onSeekDistance: (distance: number) => void
 }
 
-export default function LapComparisonChart({ analysis, cursor, unit, onSeekDistance }: Props) {
+export default function LapComparisonChart({ analysis, cursor, unit, sector, onSeekDistance }: Props) {
   const chart = useRef<SVGSVGElement>(null)
   useEffect(() => {
     const svg = chart.current
@@ -28,6 +29,17 @@ export default function LapComparisonChart({ analysis, cursor, unit, onSeekDista
   const [hover, setHover] = useState<number | null>(null)
   const [range, setRange] = useState<[number, number]>([0, analysis.lengthA])
   useEffect(() => { setRange([0, analysis.lengthA]); setHover(null) }, [analysis])
+  // 缩放后从分段列表跳到远处时，平移窗口并保留当前倍率。
+  const distance = cursor?.distance
+  useEffect(() => {
+    if (!sector || distance == null) return
+    setRange(prev => {
+      const width = prev[1] - prev[0]
+      if (width >= analysis.lengthA || (distance >= prev[0] && distance <= prev[1])) return prev
+      const start = Math.max(0, Math.min(analysis.lengthA - width, distance - width / 4))
+      return [start, start + width]
+    })
+  }, [sector, distance, analysis.lengthA])
   const factor = unit === 'mph' ? .621371 : 1
   const label = unit === 'mph' ? 'mph' : 'km/h'
   const value = hover === null ? cursor : analysisAt(analysis, hover)
@@ -80,6 +92,7 @@ export default function LapComparisonChart({ analysis, cursor, unit, onSeekDista
   }
   const crossX = value ? x(value.distance) : -1
   const visible = value && crossX >= 58 && crossX <= 972
+  const edge = (t: number) => Math.max(58, Math.min(972, x(analysisAt(analysis, t, 'timeA')!.distance)))
   return <section className="compare-panel compare-graph" aria-label="速度与秒差分析">
     <div className="compare-panel-head">
       <h3 title="同位置用时差为 B − A，正值表示 B 更慢"><Icon name="chart" />速度与秒差</h3>
@@ -111,6 +124,8 @@ export default function LapComparisonChart({ analysis, cursor, unit, onSeekDista
         </defs>
         <rect x="58" y="24" width="914" height="116" fill="#1c1c1f" />
         <rect x="58" y="168" width="914" height="96" fill="#1c1c1f" />
+        {sector && <rect x={edge(sector.start)} width={Math.max(0, edge(sector.end) - edge(sector.start))}
+          y="24" height="240" fill="#439fff" opacity=".14" />}
         {[0, 1, 2, 3, 4, 5].map(i => <g key={i}>
           <line x1={58 + i / 5 * 914} x2={58 + i / 5 * 914} y1="24" y2="264" stroke="#ffffff15" strokeDasharray="3 5" />
           <text x={58 + i / 5 * 914} y="285" textAnchor={i === 5 ? "end" : "middle"} fill="#999" fontSize="11">{Math.round(range[0] + i / 5 * span)} m</text>

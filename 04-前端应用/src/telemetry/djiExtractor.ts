@@ -18,6 +18,8 @@ import {
 import { parsePb, pbChild, pbFloats, pbVarint } from './protobuf'
 import type { VideoTelemetry, VideoTelemetryExtractor, AccelSignal } from './types'
 
+import { RemoteGps } from './djiGps'
+
 const DJI_PROTO_MARKER = 'dvtm_ac203' // Action 4 数据模型标记
 
 export class DjiExtractor implements VideoTelemetryExtractor {
@@ -50,15 +52,16 @@ export class DjiExtractor implements VideoTelemetryExtractor {
     const djmd = tracks.find(t => t.format === 'djmd')
     if (!djmd) throw new Error('DJI: 未找到 djmd 遥测 track')
 
-    const { accel, model, count, durationSec } = await this.readAccel(file, djmd, onProgress)
+    const { accel, model, count, durationSec, samples } = await this.readAccel(file, djmd, onProgress)
 
     return {
       device: 'dji',
       model: model || 'DJI (Osmo Action)',
       accel,
-      hasGps: false,           // Action 4 内嵌遥测无 GPS
+      hasGps: !!samples,
+      samples,
       durationSec,
-      sampleCount: count,
+      sampleCount: samples?.length ?? count,
     }
   }
 
@@ -67,7 +70,8 @@ export class DjiExtractor implements VideoTelemetryExtractor {
     file: File,
     djmd: SampleTable,
     onProgress?: (r: number) => void,
-  ): Promise<{ accel: AccelSignal; model: string; count: number; durationSec: number }> {
+  ): Promise<{ accel: AccelSignal; model: string; count: number; durationSec: number; samples?: VideoTelemetry['samples'] }> {
+    const gps = new RemoteGps()
     const n = djmd.offsets.length
     const t: number[] = []
     const mag: number[] = []
@@ -102,6 +106,7 @@ export class DjiExtractor implements VideoTelemetryExtractor {
       const f1 = pbChild(f3, 1)
       const ts = pbVarint(f1, 2)
 
+      if (ts != null) gps.add(f3, ts)
       if (acc.length >= 3 && q.length >= 4) {
         // 四元数把机体加速度旋转到世界系，去重力后取水平面运动加速度模长
         // （纯重力 + 姿态干扰会淹没运动特征，必须补偿）
@@ -118,7 +123,7 @@ export class DjiExtractor implements VideoTelemetryExtractor {
       // 型号：从第一个含 schema 的样本里抓（样本 #0 较大）
       if (!model && djmd.sizes[i] > 200) {
         const ascii = bytesToAscii(sample)
-        const m = ascii.match(/DJI [A-Za-z0-9 ]+/)
+        const m = ascii.match(/DJI OsmoAction4/)
         if (m) model = m[0].trim()
       }
       if (onProgress && (i & 1023) === 0) onProgress(i / n)
@@ -131,6 +136,7 @@ export class DjiExtractor implements VideoTelemetryExtractor {
     return {
       accel: { t, mag, rate, source: 'dji' },
       model,
+      samples: gps.finish(),
       count: mag.length,
       durationSec,
     }

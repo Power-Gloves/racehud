@@ -4,7 +4,7 @@
 import { DjiExtractor } from './djiExtractor'
 import { GoProExtractor } from './goproExtractor'
 import { alignAccel, accelFromSamples } from './align'
-import { parseVbo } from './vbo'
+import { matchesVideoFixes, parseVbo } from './vbo'
 import { parseDlap } from './dlap'
 import type { VideoTelemetryExtractor, VideoTelemetry, AlignResult, AccelSignal } from './types'
 import type { ParsedVbo, Sample } from '../types'
@@ -74,6 +74,13 @@ export async function autoSync(
   const vt = await extractVideoTelemetry(videoFile, onProgress)
   if (signal?.aborted) throw new Error('已取消对齐')
   if (!vt) return null
+
+  // 原片和它导出的 VBO 共用时钟，再按加速度估计会引入额外偏移。
+  const gps = embeddedGps(vt)
+  if (gps && matchesVideoFixes(gps.samples, dataSamples)) {
+    const origin = gps.meta.videoOrigin ?? gps.meta.startTime
+    return { saved: true, lagSeconds: (dataSamples[0].t - origin) / 1000 }
+  }
 
   const dataAccel: AccelSignal = accelFromSamples(dataSamples)
   const result = await new Promise<AlignResult>((resolve, reject) => {

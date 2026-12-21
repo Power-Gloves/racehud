@@ -251,7 +251,6 @@ export function createTrack(
 
     vehicle.visible = trail.visible = false
     let forward = new T.Vector3()
-    let tint: number | undefined
     const label = document.createElement('span')
     label.className = 'duel-tag'
     label.hidden = true
@@ -321,35 +320,6 @@ export function createTrack(
 
       return motion
     }
-    const originals = new WeakMap<
-      T.Material,
-      { opacity: number; transparent: boolean; depthWrite: boolean }
-    >()
-    function opacity(alpha: number) {
-      if (tint === alpha) return
-      tint = alpha
-      vehicle.traverse((o) => {
-        if (!(o instanceof T.Mesh)) return
-        for (const mat of [o.material].flat()) {
-          if (!originals.has(mat))
-            originals.set(mat, {
-              opacity: mat.opacity,
-              transparent: mat.transparent,
-              depthWrite: mat.depthWrite,
-            })
-          const base = originals.get(mat)!
-          const wasTransparent = mat.transparent
-          if (alpha === 1) Object.assign(mat, base)
-          else
-            Object.assign(mat, {
-              transparent: true,
-              opacity: base.opacity * alpha,
-              depthWrite: false,
-            })
-          if (wasTransparent !== mat.transparent) mat.needsUpdate = true
-        }
-      })
-    }
     return {
       lab,
       ground,
@@ -359,13 +329,9 @@ export function createTrack(
       driverMount,
       forward,
       pose,
-      opacity,
       label,
       hide: () => {
         vehicle.visible = trail.visible = ground.visible = false
-      },
-      resetTint: () => {
-        tint = undefined
       },
     }
   }
@@ -480,12 +446,6 @@ export function createTrack(
     last = p
     controls.update()
   }
-  let ghostOn = false
-  function ghostOpacity(position: T.Vector3) {
-    if (!ghostOn) return 1
-    const gap = position.distanceTo(vehicle.position)
-    return 0.46 + 0.54 * T.MathUtils.smoothstep(gap, 1.15, 2.3)
-  }
   function multi(
     frames: {
       samples: Sample[]
@@ -495,7 +455,6 @@ export function createTrack(
       name: string
     }[],
     target: number,
-    ghost: boolean,
     pose?: CameraPose,
   ) {
     if (cameraTarget !== target) {
@@ -510,7 +469,6 @@ export function createTrack(
       )
       actors.push(car)
     }
-    ghostOn = ghost
     settings = frames[0].look
     actors.forEach((car, i) => {
       const f = frames[i]
@@ -522,7 +480,6 @@ export function createTrack(
       car.label.textContent =
         f.name + '  ' + (m?.speed ?? 0).toFixed(0) + ' km/h'
       car.label.style.background = f.look.color
-      if (i) car.opacity(ghostOpacity(car.vehicle.position))
     })
     if (pose) {
       camera.position.copy(pose.eye)
@@ -622,8 +579,6 @@ export function createTrack(
       const car = actors[i]
       await car.lab.select(model, kit)
       if (!dead) {
-        car.resetTint()
-        car.opacity(i ? ghostOpacity(car.vehicle.position) : 1)
         render()
       }
     },

@@ -2,10 +2,10 @@
  * 遥测来源统一抽象
  *
  * 4 种场景：
- *   1. 外部 DLAP/VBO + DJI 视频（视频只有加速度）  → 加速度互相关对齐
+ *   1. 外部 DLAP/VBO + DJI 视频 → 使用相机加速度互相关对齐
  *   2. 外部 DLAP/VBO + GoPro 视频                   → 加速度互相关对齐
  *   3. 无外部数据 + GoPro 视频（用内嵌 GPS）        → 无需对齐
- *   4. 无外部数据 + DJI 视频（只有加速度，无 GPS）   → HUD 数据受限
+ *   4. 无外部数据 + DJI 视频（可选 GPS 遥控器） → 有定位时直接复盘
  *
  * 关键设计：
  *   - 所有遥测来源都归一到统一 Sample[] 模型（见 ../types.ts）
@@ -48,7 +48,7 @@ export interface VideoTelemetry {
 
 /** 视频内嵌遥测的统一样本（字段对齐项目 Sample 模型的子集） */
 export interface VideoSample {
-  t: number          // 绝对 UTC 毫秒（GoPro GPS 有 UTC 时间）
+  t: number          // 毫秒，DJI 遥控器使用视频相对时间
   lat: number
   lng: number
   speed: number      // km/h

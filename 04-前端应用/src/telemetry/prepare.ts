@@ -24,6 +24,8 @@ export function prepareTelemetry(raw: ParsedVbo, position: number | null, useFil
   })
   return {
     data: useDevice ? raw : { ...raw, samples, meta: { ...raw.meta, deltaSource: 'gps' as const } },
+    refIndex: info.refIndex,
+    useDevice,
     crossings: useDevice ? deviceCrossings : info.crossings.length,
     finishLine: samples.length >= 50 ? info.finishLine : null,
     lapCount: useDevice ? Math.max(0, deviceCrossings - 1) : info.lapCount,

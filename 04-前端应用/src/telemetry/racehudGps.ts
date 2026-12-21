@@ -1,6 +1,7 @@
 import type { ParsedVbo, Sample } from '../types'
 import { deriveLaps, interpolateSampleAt } from './laps'
 import { parseTopLevelBoxes, readBytes } from './mp4'
+import { matchesVideoFixes } from './vbo'
 
 // MP4 top-level uuid, fixed big-endian v1 layout. No video bytes are copied.
 // Header: size/type, UUID, version, relative clock, GPS delta, reserved,
@@ -162,6 +163,7 @@ export async function readGps(file: File) {
 export function savedLag(embedded: ParsedVbo, external: Sample[]) {
   const { samples, meta } = embedded
   if (meta.videoOrigin == null || external.length < 2) throw invalid()
+  if (matchesVideoFixes(samples, external)) return (external[0].t - meta.videoOrigin) / 1000
   for (let i = 0; i < 9; i++) {
     const s = samples[Math.round(((samples.length - 1) * i) / 8)]
     const other = interpolateSampleAt(external, s.t)!

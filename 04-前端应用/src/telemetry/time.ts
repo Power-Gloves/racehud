@@ -7,6 +7,11 @@ export function gpsToVideo(gpsT: number, dataStart: number, dataOffset: number, 
   return (gpsT - dataStart + dataOffset - videoOffset) / 1000
 }
 
+/** 仅用于点选圈卡。浏览器回读 currentTime 时可能截掉小数微秒，导致落回上一圈。 */
+export function lapSeekTime(startT: number, dataStart: number, dataOffset: number, hasVideo: boolean) {
+  return startT - dataStart + dataOffset + (hasVideo ? 1 : 0)
+}
+
 export function validateRange(startSec: number, endSec: number, duration: number) {
   if (![startSec, endSec, duration].every(Number.isFinite) || duration <= 0) throw new Error('导出时间无效')
   const start = Math.max(0, startSec), end = Math.min(duration, endSec)

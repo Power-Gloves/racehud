@@ -3,6 +3,10 @@ import type { VideoTelemetry } from './types'
 
 export const mediaTypes = '.mp4,.mov,video/*,.dlap,.vbo'
 
+export function isGpsPair(files: File[]) {
+  return files.length === 2 && files.every(f => /\.(dlap|vbo)$/i.test(f.name))
+}
+
 export function selectMedia(
   files: File[],
 ): { video?: File; log?: File } | { error: string } {
@@ -44,9 +48,10 @@ export function embeddedGps(vt: VideoTelemetry | null): ParsedVbo | undefined {
       duration,
       model: vt.model,
       source: vt.device,
+      ...(vt.device === 'dji' ? { relativeTime: true, videoOrigin: 0 } : {}),
       columns: ['lat', 'lng', 'speed', 'altitude', 'heading'],
       sampleRate: Math.round(
-        (samples.length - 1) / Math.max(1, duration / 1000),
+        ((samples.length - 1) * 1000) / duration,
       ),
       count: samples.length,
     },

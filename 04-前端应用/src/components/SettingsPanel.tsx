@@ -1,3 +1,4 @@
+import GatePicker, { type GateProps } from './GatePicker'
 import { Icon } from '../mailang/Instruments'
 import { useState, useEffect } from 'react'
 import ThemePicker from './ThemePicker'
@@ -21,10 +22,7 @@ interface Props {
   seconds?: number
   phase: string
   rangeLabel?: string
-  hasFileLine: boolean
-  fileLine: boolean
-  crossings: number
-  onFileLine: () => void
+  gate: GateProps | null
   settings: ExportSettings
   onChange: (s: ExportSettings) => void
   onExport: () => void
@@ -37,11 +35,6 @@ interface Props {
   onCancelExport?: () => void
   themeId: string
   onThemeChange: (id: string) => void
-  /** 自动分圈起跑线位置 0~1（仅自动分圈数据源时启用），null = 算法自动 */
-  autoLapPos?: number | null
-  onAutoLapPosChange?: (pos: number | null) => void
-  /** 自动分圈是否可用（视频含 GPS 时） */
-  autoLapEnabled?: boolean
   /** 圈信息（用于选择圈号） */
   laps?: Array<{ lapNum: number; lapTime: number }>
   /** 视频总时长（秒） */
@@ -55,8 +48,8 @@ export default function SettingsPanel({
   settings, onChange, onExport, exportEnabled,
   exporting, exportProgress, onCancelExport,
   themeId, onThemeChange,
-  autoLapPos, onAutoLapPosChange, autoLapEnabled,
-  laps, seconds, videoDuration, phase, rangeLabel, hasFileLine, fileLine, crossings, onFileLine,
+  gate,
+  laps, seconds, videoDuration, phase, rangeLabel,
 }: Props) {
   const [start,setStart]=useState(0)
   useEffect(()=>setStart(exporting && phase==='正在编码' ? performance.now():0),[phase,exporting])
@@ -73,86 +66,7 @@ export default function SettingsPanel({
 
       <div className="border-t border-[#2a2a2a]" />
 
-      {autoLapEnabled && onAutoLapPosChange && (
-        <>
-          <Collapsible title="起跑线位置" defaultOpen={false}>
-            <div className="space-y-3">
-              {hasFileLine && <button className="file-gate" aria-pressed={fileLine} onClick={onFileLine}>使用文件起跑线</button>}
-              <p className="text-xs text-slate-300">{fileLine ? '文件起跑线' : autoLapPos != null ? '手动起跑线' : '设备 / 自动'} · {crossings} 次过线</p>
-              <div className="flex items-center gap-2">
-                <input
-                  aria-label="起跑线位置" type="range"
-                  min={0}
-                  max={1000}
-                  value={Math.round((autoLapPos ?? 0.5) * 1000)}
-                  onChange={(e) => onAutoLapPosChange(parseInt(e.target.value, 10) / 1000)}
-                  className="flex-1 accent-primary"
-                />
-                <button
-                  onClick={() => onAutoLapPosChange(null)}
-                  className="text-[10px] px-2 py-1 rounded bg-[#2a2a2a] hover:bg-[#3a3a3a] text-gray-66 hover:text-white shrink-0"
-                  title="恢复设备圈号 / 自动选择"
-                >
-                  恢复
-                </button>
-              </div>
-
-              {/* 精确调整 - 全部改为按钮，突出常用的±0.05% */}
-              {autoLapPos != null && (
-                <div className="space-y-2">
-                  {/* 第一行：±0.05% 大按钮（最常用） */}
-                  <div className="flex items-center justify-center gap-3">
-                    <button
-                      onClick={() => onAutoLapPosChange(Math.max(0, autoLapPos - 0.0005))}
-                      className="flex-1 px-2 py-2 text-xs font-bold bg-primary hover:brightness-110 text-white rounded-lg transition shadow-sm"
-                      title="向前 0.05%"
-                    >
-                      ← 0.05%
-                    </button>
-                    <div className="px-4 py-2 text-sm font-mono font-bold text-blue-300 bg-black-18 rounded-lg min-w-[64px] text-center">
-                      {(Math.round(autoLapPos * 2000) / 20).toFixed(2)}%
-                    </div>
-                    <button
-                      onClick={() => onAutoLapPosChange(Math.min(1, autoLapPos + 0.0005))}
-                      className="flex-1 px-2 py-2 text-xs font-bold bg-primary hover:brightness-110 text-white rounded-lg transition shadow-sm"
-                      title="向后 0.05%"
-                    >
-                      0.05% →
-                    </button>
-                  </div>
-                  
-                  {/* 第二行：±1% 小按钮（粗调） */}
-                  <div className="flex items-center justify-center gap-2">
-                    <button
-                      onClick={() => onAutoLapPosChange(Math.max(0, autoLapPos - 0.01))}
-                      className="px-3 py-1.5 text-xs bg-[#404243] hover:bg-[#505253] text-slate-300 rounded transition"
-                      title="向前 1%"
-                    >
-                      ← 1%
-                    </button>
-                    <span className="text-xs text-slate-500">粗调</span>
-                    <button
-                      onClick={() => onAutoLapPosChange(Math.min(1, autoLapPos + 0.01))}
-                      className="px-3 py-1.5 text-xs bg-[#404243] hover:bg-[#505253] text-slate-300 rounded transition"
-                      title="向后 1%"
-                    >
-                      1% →
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* 说明文字 */}
-              <div className="text-[10px] text-gray-66">
-                {fileLine ? '未满两次过线时，可恢复自动线或移动滑块' : autoLapPos == null
-                  ? '默认使用设备圈号（如有），否则自动分圈；移动滑块重新分圈'
-                  : `当前位置: 沿轨迹 ${Math.round(autoLapPos * 100)}%`}
-              </div>
-            </div>
-          </Collapsible>
-          <div className="border-t border-[#2a2a2a]" />
-        </>
-      )}
+      {gate && <GatePicker {...gate} />}
 
       <Field label="分辨率">
         <Segment
@@ -340,31 +254,6 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
     <div>
       <div className="text-[11px] text-gray-66 mb-1.5 uppercase tracking-wider">{label}</div>
       {children}
-    </div>
-  )
-}
-
-function Collapsible({ title, defaultOpen = false, children }: {
-  title: string
-  defaultOpen?: boolean
-  children: React.ReactNode
-}) {
-  const [open, setOpen] = useState(defaultOpen)
-  return (
-    <div>
-      <button
-        onClick={() => setOpen(o => !o)}
-        className="flex items-center gap-1.5 text-[11px] text-gray-66 hover:text-white uppercase tracking-wider transition w-full"
-      >
-        <svg
-          width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"
-          className={`transition-transform ${open ? 'rotate-90' : ''}`}
-        >
-          <path d="M9 6l6 6-6 6" />
-        </svg>
-        <span>{title}</span>
-      </button>
-      {open && <div className="mt-2">{children}</div>}
     </div>
   )
 }

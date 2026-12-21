@@ -27,14 +27,14 @@ export interface AutoLapResult {
   crossings: number[]
   /** 检测到的完整圈数 */
   lapCount: number
-  /** 起跑线参考点在 samples 数组里的索引 */
+  /** 起跑线参考点在 samples 数组里的索引（手动选点可含小数） */
   refIndex: number
   /** 终点线两端的经纬度（用于 MiniMap 画线） */
   finishLine: { a: { lat: number; lng: number }; b: { lat: number; lng: number } }
 }
 
 export interface AutoLapOptions {
-  /** 设备圈号变化点，用于显示原始起跑线，不受滑块避开首尾的限制。 */
+  /** 设备圈号变化点，用于显示原始起跑线。 */
   fileLine?: AutoLapResult["finishLine"]
   referenceIndex?: number
   /** 起跑线沿轨迹的相对位置 0~1。null/undefined = 自动选 */
@@ -50,6 +50,20 @@ export function autoDetectLaps<T extends LapSample>(
   samples: T[],
   opts: AutoLapOptions = {},
 ): AutoLapResult {
+  const result = detectGate(samples, opts)
+  const { crossings } = result
+  if (samples.length < 50) return result
+  let next = 0
+  for (const s of samples) {
+    while (next < crossings.length && s.t >= crossings[next]) next++
+    s.lapNum = crossings.length < 2 ? 0 : next
+    s.lapTimeInLap = crossings.length < 2 ? 0 : Math.max(0, s.t - (next ? crossings[next - 1] : samples[0].t))
+  }
+  return result
+}
+
+/** 预览时仅检测过线，不复制或改写整场样本。 */
+export function detectGate(samples: readonly LapSample[], opts: AutoLapOptions = {}): AutoLapResult {
   const n = samples.length
   const W = opts.halfWidth ?? 15
   const empty: AutoLapResult = {
@@ -76,11 +90,7 @@ export function autoDetectLaps<T extends LapSample>(
   if (opts.referenceIndex != null) {
     refIdx = Math.max(0, Math.min(n - 1, Math.round(opts.referenceIndex)))
   } else if (opts.trackPosition != null) {
-    // 用户指定：沿轨迹位置 0~1，跳过首尾各 5%（pit 区）
-    const p = Math.max(0, Math.min(1, opts.trackPosition))
-    const lo = Math.floor(n * 0.05)
-    const hi = Math.floor(n * 0.95)
-    refIdx = lo + Math.round(p * (hi - lo))
+    refIdx = Math.max(0, Math.min(1, opts.trackPosition)) * (n - 1)
   } else {
     // 自动：跳过首尾 10%，找第一个高于平均速度的点
     const avgSpd = samples.reduce((s, p) => s + p.speed, 0) / n
@@ -93,16 +103,20 @@ export function autoDetectLaps<T extends LapSample>(
   }
 
   // 参考点行进方向（用前后 3 点中心差分更稳）
+  const at = (values: Float64Array, index: number) => {
+    const i = Math.floor(index)
+    return values[i] + (index - i) * (values[Math.min(n - 1, i + 1)] - values[i])
+  }
   const a = Math.max(0, refIdx - 3)
   const b = Math.min(n - 1, refIdx + 3)
-  const dx = xs[b] - xs[a]
-  const dy = ys[b] - ys[a]
+  const dx = at(xs, b) - at(xs, a)
+  const dy = at(ys, b) - at(ys, a)
   const dlen = Math.hypot(dx, dy) || 1
   let dirX = dx / dlen, dirY = dy / dlen
 
   // 检测线两端
   const nx = -dirY, ny = dirX
-  let refX = xs[refIdx], refY = ys[refIdx]
+  let refX = at(xs, refIdx), refY = at(ys, refIdx)
   let lineA = { x: refX + nx * W, y: refY + ny * W }
   let lineB = { x: refX - nx * W, y: refY - ny * W }
 
@@ -149,21 +163,7 @@ export function autoDetectLaps<T extends LapSample>(
     }
   }
 
-  // 4. 标注 lapNum / lapTimeInLap
-  if (crossings.length < 2) {
-    for (const s of samples) { s.lapNum = 0; s.lapTimeInLap = 0 }
-    return { crossings, lapCount: 0, refIndex: refIdx, finishLine }
-  }
-
-  // 时间单调递增，扫一遍即可标注所有采样点。
-  let next = 0
-  for (const s of samples) {
-    while (next < crossings.length && s.t >= crossings[next]) next++
-    s.lapNum = next
-    s.lapTimeInLap = Math.max(0, s.t - (next ? crossings[next - 1] : samples[0].t))
-  }
-
-  return { crossings, lapCount: crossings.length - 1, refIndex: refIdx, finishLine }
+  return { crossings, lapCount: Math.max(0, crossings.length - 1), refIndex: refIdx, finishLine }
 }
 
 // 线段相交

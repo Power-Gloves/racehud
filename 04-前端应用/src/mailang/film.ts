@@ -21,7 +21,6 @@ export async function film(
   pair: Run[],
   looks: Look[],
   distance: boolean,
-  ghost: boolean,
   shot: Shot,
   signal: AbortSignal,
   update: (progress: number) => void,
@@ -68,7 +67,7 @@ export async function film(
         look: looks[j],
         name: j ? 'B' : 'A',
       }))
-      scene.multi(frames, cam, ghost, shotAt?.(t))
+      scene.multi(frames, cam, shotAt?.(t))
       if (style === '关键帧') {
         const j = keys.findIndex((k) => k.time >= t)
         const a = keys[j < 0 ? keys.length - 1 : Math.max(0, j - 1)],

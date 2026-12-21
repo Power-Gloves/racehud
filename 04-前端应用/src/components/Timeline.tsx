@@ -7,6 +7,7 @@ import type { Filmstrip } from './filmstrip'
 import { interpolateSampleAt } from '../telemetry/laps'
 
 interface Props {
+  relativeTime?: boolean
   strip: Filmstrip
   outputRange?: { startSec: number; endSec: number }
   /** GPS 数据起始绝对时间戳 ms（用于换算 sample，不直接决定 GPS 条在时间轴上的位置）*/
@@ -83,7 +84,7 @@ const VIEW_SPAN_MAX = 15 * 60 * 1000     // 15 分钟（最大缩小）
 const VIEW_SPAN_DEFAULT = 30 * 1000      // 30 秒
 
 export default function Timeline({
-  dataStartT, dataEndT, samples, outputRange,
+  dataStartT, dataEndT, samples, outputRange, relativeTime,
   dataOffsetMs, onDataOffsetChange,
   videoOffsetMs, onVideoOffsetChange,
   videoDuration,
@@ -255,7 +256,7 @@ export default function Timeline({
             </span>
           )}
           <span className="font-mono text-blue-300" title="GPS 实际时刻">
-            {formatAbs(dataStartT + (playheadT - dataOffsetMs))}
+            {relativeTime ? lapClock(gpsT / 1000) : formatAbs(gpsT)}
           </span>
           {currentSample && (
             <>

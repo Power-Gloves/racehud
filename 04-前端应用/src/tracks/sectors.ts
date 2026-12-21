@@ -23,14 +23,17 @@ export function sectors(layout: Layout, origin: number) {
     sum += Math.hypot(b.x - a.x, b.y - a.y)
     return { a, b, s, end: sum }
   })
-  const n = Math.round(length),
-    step = length / n
-  function at(i: number) {
-    const s = (((origin + i * step) % length) + length) % length
+  return splitCourse(length, (meters) => {
+    const s = (((origin + meters) % length) + length) % length
     const e = edges.find((x) => x.end > s) ?? edges[0]
     const k = (s - e.s) / (e.end - e.s)
     return { x: e.a.x + (e.b.x - e.a.x) * k, y: e.a.y + (e.b.y - e.a.y) * k }
-  }
+  })
+}
+
+export function splitCourse(length: number, project: (meters: number) => { x: number; y: number }) {
+  const n = Math.round(length), step = length / n
+  const at = (i: number) => project(i * step)
   const points = Array.from({ length: n }, (_, i) => at(i))
   const curvature = points.map((b, i) => {
     const a = points[(i + n - 6) % n],
@@ -98,7 +101,7 @@ export function sectors(layout: Layout, origin: number) {
   line(length)
   return result
 }
-export function measure(r: Run, s: Sector) {
+export function measure(r: { item: Run['item']; axis: Pick<Run['axis'], 'timeAt' | 'length'> }, s: Sector) {
   const { axis, item } = r
   const at = (m: number) =>
     interpolateSampleAt(item.samples, item.lap.startT + 1000 * axis.timeAt(m))!
@@ -152,4 +155,17 @@ export function review(parts: Sector[], pair: Run[], runs: Run[]) {
     rows.reduce((v, row) => v + row.fastest[i], 0),
   )
   return { rows, theory }
+}
+
+export function sectorAt<T extends { s: Sector }>(rows: T[], meters: number) {
+  // 交界点归下一段，冲线时保留末段。
+  return rows.find(row => meters < row.s.end) ?? rows[rows.length - 1]
+}
+
+export function lapPeak(run: Run) {
+  let peak = 0
+  for (const sample of run.item.samples) {
+    if (Number.isFinite(sample.speed)) peak = Math.max(peak, sample.speed)
+  }
+  return peak
 }

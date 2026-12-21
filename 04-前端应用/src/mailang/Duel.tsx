@@ -4,7 +4,7 @@ import { Movie } from './Movie'
 import type { Key } from './film'
 import { Race } from './Race'
 import { Analysis } from './Analysis'
-import { sectors, review, type Sector } from '../tracks/sectors'
+import { sectors, review, sectorAt, lapPeak, type Sector } from '../tracks/sectors'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { catalog } from '../tracks/catalog'
 import { compareAt } from '../tracks/comparison'
@@ -37,6 +37,7 @@ const clock = (t: number) =>
   ((Math.round(t * 1000) % 60000) / 1000).toFixed(3).padStart(6, '0')
 const signed = (n: number, d = 3) => (n > 0 ? '+' : '') + n.toFixed(d)
 type Props = {
+  initialGroups?: Group[]
   items: ComparableLap[]
   first: ComparableLap
   layout: (typeof catalog)[number]
@@ -53,9 +54,55 @@ function read(run: Run, t: number) {
   return interpolateSampleAt(run.item.samples, run.item.lap.startT + 1000 * t)!
 }
 
+function GpsReadings({ run, sample, rows, index, meters }: {
+  run: Run
+  sample: Sample
+  rows: ReturnType<typeof review>['rows']
+  index: number
+  meters: number
+}) {
+  const peak = useMemo(() => lapPeak(run), [run])
+  const row = sectorAt(rows, meters)
+  const { s } = row
+  const values = index ? row.b : row.a
+  const straight = s.direction === '直道'
+  const percent = Math.min(100, Math.max(0, 100 * (meters - s.start) / (s.end - s.start)))
+  const speeds = [
+    [straight ? '段首速度' : '入弯速度', values.entry],
+    ['最低速度', values.min],
+    [straight ? '直道尾速' : '出弯尾速', values.exit],
+    ['本圈极速', peak],
+  ] as const
+  return (
+    <div className="duel-readings">
+      <GPlot samples={run.item.samples} sample={sample} />
+      <div className="duel-sector">
+        <div className="duel-sector-title">
+          <b><span style={{ color: colors[index] }}>{s.name}</span>{s.direction}</b>
+          <span>分段用时 <strong>{values.time.toFixed(3)} s</strong></span>
+        </div>
+        <div className="duel-sector-progress">
+          <div style={{ width: percent + '%', background: colors[index] }} />
+        </div>
+        <dl>
+          {speeds.map(([label, value], i) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd style={{ color: i === 2 ? colors[index] : undefined }}>
+                {value.toFixed(1)} <small>km/h</small>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </div>
+  )
+}
+
 export function Duel(props: Props) {
   const { first, layout, items, look, back } = props
   const [groups, setGroups] = useState<Group[]>(() => {
+    if (props.initialGroups) return props.initialGroups
     const samples =
       props.raw ??
       items
@@ -266,8 +313,7 @@ function Player({
   const [distance, setDistance] = useState(false),
     [view, setView] = useState(0),
     [settings, configure] = useState(false)
-  const [ghost, setGhost] = useState(true),
-    [labels, setLabels] = useState(true),
+  const [labels, setLabels] = useState(true),
     [seconds, setSeconds] = useState(5)
   const [audio, setAudio] = useState(-1),
     [error, setError] = useState(''),
@@ -405,9 +451,8 @@ function Player({
         look: { ...options[i], seconds, enabled: seconds > 0, marker: labels },
       })),
       view - 1,
-      ghost,
     )
-  }, [pair, time, distance, view, options, seconds, labels, ghost, retry, racing])
+  }, [pair, time, distance, view, options, seconds, labels, retry, racing])
   useEffect(() => {
     if (!playing) return
     let id = 0,
@@ -541,7 +586,6 @@ function Player({
                   marker: false,
                 })),
                 distance,
-                ghost,
                 shot,
                 signal,
                 update,
@@ -570,7 +614,6 @@ function Player({
                     },
                   })),
                   view - 1,
-                  ghost,
                 )
             }
           }}
@@ -666,7 +709,6 @@ function Player({
                   <button title="重置两车外观和共用设置" onClick={() => {
                     setOptions(defaultCars)
                     setSeconds(5)
-                    setGhost(true)
                     setLabels(true)
                   }}>全部重置</button>
                   <button onClick={() => configure(false)} aria-label="关闭设置">×</button>
@@ -696,15 +738,6 @@ function Player({
                     {n ? n + ' 秒' : '关'}
                   </button>
                 ))}
-              </div>
-              <div className="ml-title">
-                <b>重叠时淡化 B 车</b>
-                <button
-                  role="switch"
-                  aria-label="幽灵车"
-                  aria-checked={ghost}
-                  onClick={() => setGhost(!ghost)}
-                />
               </div>
               <div className="ml-title">
                 <b>车速标签</b>
@@ -817,10 +850,8 @@ function Player({
                   }}
                 />
               ) : (
-                <div className="rh-gps">
-                  <GPlot samples={r.item.samples} sample={samples[i]} />
-                  <small>仅 GPS · 加速度分布</small>
-                </div>
+                <GpsReadings run={r} sample={samples[i]} rows={data.rows} index={i}
+                  meters={distance ? current.s : r.axis.distanceAt(current.times[i])} />
               )}
               <footer>
                 <strong style={{ color: colors[i] }}>

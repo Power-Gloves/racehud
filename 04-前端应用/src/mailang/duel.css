@@ -5,6 +5,7 @@
   background: none;
 }
 .duel-feed {
+  grid-template-columns: minmax(0, 1fr);
   border-radius: 13px;
   overflow: hidden;
   display: grid;
@@ -267,4 +268,60 @@
 }
 @media (max-width: 1150px) {
   .duel .ml-log nav { gap: 6px; flex-wrap: wrap; }
+}
+
+.duel-readings {
+  container-type: size;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 34% 1fr;
+  align-items: center;
+  background: linear-gradient(110deg, #23262d, #1c1c1f 65%);
+}
+.duel-readings .ml-gplot {
+  justify-self: center;
+  width: min(90%, 92cqh);
+  max-height: none;
+}
+.duel-sector {
+  padding: 0 4cqw 0 1cqw;
+  font-size: 12px;
+  color: #b8b8bf;
+}
+.duel-sector-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.duel-sector-title b, .duel-sector-title strong { color: #f5f5f7; font-weight: 600; }
+.duel-sector-title strong { margin-left: 4px; font-size: 13px; }
+.duel-sector-progress {
+  margin: clamp(4px, 4cqh, 10px) 0 clamp(6px, 6cqh, 15px);
+  border-radius: 3px;
+  background: #404046;
+  overflow: hidden;
+}
+.duel-sector-progress div { height: 3px; }
+.duel-sector dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  row-gap: clamp(4px, 6cqh, 14px);
+  line-height: 1.25;
+}
+.duel-sector dl > div:nth-child(even) { padding-left: 3cqw; border-left: 1px solid #ffffff18; }
+.duel-sector dd {
+  margin-top: 2px;
+  font-size: clamp(17px, min(4.4cqw, 13cqh), 27px);
+  color: #f5f5f7;
+  font-weight: 650;
+}
+.duel-sector dd small { font-size: 11px; font-weight: 500; }
+@container (max-height: 125px) or (max-width: 335px) {
+  .duel-readings .ml-gplot { display: none; }
+  .duel-sector { grid-column: 1 / -1; padding: 0 4cqw; }
+}
+@container (max-height: 125px) {
+  .duel-sector dl { grid-template-columns: repeat(4, 1fr); }
+  .duel-sector dl > div:nth-child(even) { padding-left: 0; border: none; }
+  .duel-sector dd small { font-size: 10px; }
 }

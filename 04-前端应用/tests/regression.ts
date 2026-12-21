@@ -6,11 +6,12 @@ import { Vector3 } from 'three'
 import { smartShot } from '../src/mailang/smartShot'
 import assert from 'node:assert/strict'
 import { packGps, unpackGps, savedLag } from '../src/telemetry/racehudGps'
-import { embeddedGps, selectMedia } from '../src/telemetry/media'
+import { embeddedGps, isGpsPair, selectMedia } from '../src/telemetry/media'
 import { interpolateSampleAt } from '../src/telemetry/laps'
-import { autoDetectLaps } from '../src/telemetry/autoLap'
+import { autoDetectLaps, detectGate } from '../src/telemetry/autoLap'
+import { gatePath } from '../src/telemetry/gatePath'
 import { alignAccel } from '../src/telemetry/align'
-import { gpsToVideo, videoToGps, validateRange } from '../src/telemetry/time'
+import { gpsToVideo, videoToGps, validateRange, lapSeekTime } from '../src/telemetry/time'
 import { prepareTelemetry } from '../src/telemetry/prepare'
 import { createStartLightsCue, getStartLightsState } from '../src/themes/startLights'
 import { measureLapDistance } from '../src/telemetry/lapDistance'
@@ -25,6 +26,8 @@ import { getTheme, THEMES } from '../src/themes'
 
 import { videoLayout } from '../src/themes/layout'
 import { parseVbo } from '../src/telemetry/vbo'
+import { videoVbo } from '../src/export/vbo'
+import { matchesVideoFixes } from '../src/telemetry/vbo'
 import { exportPlan } from '../src/export/plan'
 import { cornerAt } from '../src/themes/stats'
 import { createSession, lapClock } from '../src/telemetry/session'
@@ -98,12 +101,60 @@ test('三维导出按圈时间连续取景，跨五秒边界和回拖不跳机�
 function sample(t: number, lapNum = 1, lapTimeInLap = t) {
   return { t, lapNum, lapTimeInLap, lat: 30, lng: 114, speed: 30, heading: 0, altitude: 0, sats: 10, acceleration: 0, gLong: 0, gLat: 0, distance: 0 }
 }
+test('手动设线后点第 5 圈，视频回读截断到微秒也不退回第 4 圈', () => {
+  const start = 1760000000000
+  const crossing = start + 262583.00927734375
+  for (const [dataOffset, videoOffset] of [[0, 0], [540, -310.225]]) {
+    const target = lapSeekTime(crossing, start, dataOffset, true)
+    const readback = Math.floor((target - videoOffset) * 1000) / 1e6
+    const gps = videoToGps(readback, start, dataOffset, videoOffset)
+    assert.ok(gps >= crossing && gps <= crossing + 1)
+    assert.equal(lapSeekTime(crossing, start, dataOffset, false), crossing - start + dataOffset)
+    assert.equal(gpsToVideo(crossing, start, dataOffset, videoOffset), (crossing - start + dataOffset - videoOffset) / 1000)
+  }
+})
+
 test('圈结束应使用下一圈过线时刻，尾部残圈不能成为最佳圈', () => {
   const samples = [sample(0), sample(59900), sample(60000, 2, 0), sample(108000, 2, 48000)]
   const result = createSession({samples,meta:{...previewFrame.meta,startTime:0}}).at(59950)
   assert.equal(result.laps[0].lapTime, 60)
   assert.equal(result.bestLap?.lapNum, 1)
   assert.equal(result.currentLap?.lapNum, 1)
+})
+test('10 Hz、90 km/h：移动 0.1 米时检测线应在两点之间，过线时间随之改变 4 ms', () => {
+  for (const length of [100, 5000]) {
+    const points = Array.from({ length }, (_, i) => ({
+      ...sample(i * 100), speed: 90, lat: 30 + i * 2.5 / (6371000 * Math.PI / 180),
+    }))
+    const map = gatePath(points)
+    const pos = map.atDistance(map.distance(20) + .1)
+    assert.ok(Math.abs(pos - 20.04) < 1e-6)
+    assert.ok(Math.abs(map.atTime(2004) - pos) < 1e-6)
+    const gate = autoDetectLaps(points, { trackPosition: pos / map.last })
+    assert.equal(gate.crossings.length, 1)
+    assert.ok(Math.abs(gate.crossings[0] - 2004) < .001)
+    assert.ok(Math.abs(map.nearest(0, -50.1) - pos) < 1e-6)
+  }
+})
+test('手动预览不改设备数据，应用后圈边界保留采样间的过线时刻', () => {
+  const samples = Array.from({ length: 1201 }, (_, i) => {
+    const a = i / 400 * Math.PI * 2
+    return { ...sample(i * 100), lat: 30 + Math.sin(a) * .001, lng: 114 + Math.cos(a) * .001 }
+  })
+  const raw = { samples, meta: { ...previewFrame.meta, startTime: 0, endTime: 120000 } }
+  const map = gatePath(samples)
+  const pos = map.atTime(2004) / map.last
+  const before = JSON.stringify(samples)
+  const preview = detectGate(samples, { trackPosition: pos })
+  assert.equal(JSON.stringify(samples), before)
+  const applied = prepareTelemetry(raw, pos)
+  assert.equal(applied.crossings, 3)
+  assert.deepEqual(applied.finishLine, preview.finishLine)
+  const session = createSession(applied.data)
+  const first = session.laps.find(l => l.lapNum === 1)!
+  assert.ok(Math.abs(first.startT - 2004) < .001)
+  assert.ok(Math.abs(first.endT - 42004) < .001)
+  assert.equal(prepareTelemetry(raw, null).data, raw)
 })
 test('高采样率低速轨迹也应检测到完整圈', () => {
   const samples = Array.from({ length: 1201 }, (_, i) => {
@@ -306,6 +357,39 @@ test('新旧主题 ID 无重复，旧收藏能映射到可用布局', () => {
   assert.equal(getTheme('不存在').id, 'minimal')
 })
 
+test('视频导出 VBO 保留 UTC 跨日、经纬度方向和速度，忽略无效定位和同毫秒重复点', () => {
+  const start = Date.UTC(2026, 11, 31, 23, 59, 59, 910)
+  const point = { ...sample(start), lat: -31.12345678, lng: 114.12345678, heading: 89.12, altitude: 35.125 }
+  const meta = { ...previewFrame.meta, model: 'HERO13', relativeTime: false }
+  const text = videoVbo({meta, samples: [point, {...point,t:start+0.3}, {...point,lat:0,lng:0,t:start+50}, {...point,t:start+100,lng:-114}]})
+  assert.match(text, /UTC Date Started: 31\/12\/2026 23:59/)
+  assert.match(text, /235959\.910 -1867\.40740680 -6847\.40740680/)
+  const out = parseVbo(text)
+  assert.equal(out.samples.length, 2)
+  assert.equal(out.meta.endTime, start + 100)
+  assert.equal(out.meta.model, 'HERO13')
+  assert.equal(out.samples[1].lng, -114)
+  assert.equal(out.samples[0].altitude, point.altitude)
+  assert.equal(out.samples[0].speed, point.speed)
+  assert.equal(out.samples[0].heading, point.heading)
+})
+test('DJI 视频导出 VBO 保留首点延迟与不均匀间隔，不伪造日期或插入补点', () => {
+  const meta = { ...previewFrame.meta, source: 'dji', relativeTime: true }
+  const samples = [2450.1, 2530.2, 2650.3].map(t => sample(t))
+  const text = videoVbo({ samples, meta })
+  assert.ok(!text.includes('UTC Date'))
+  const out = parseVbo(text)
+  assert.equal(out.meta.relativeTime, true)
+  assert.equal(out.meta.sampleRate, 10)
+  assert.deepEqual(out.samples.map(s => s.t), [2450, 2530, 2650])
+  assert.ok(matchesVideoFixes(samples, out.samples))
+  assert.equal(savedLag({ samples, meta: { ...meta, videoOrigin: 0 } }, out.samples), 2.45)
+  assert.ok(!matchesVideoFixes(samples, out.samples.slice(1)))
+  assert.ok(!matchesVideoFixes(samples, out.samples.map((s, i) => i === 1 ? { ...s, lng: s.lng + .00001 } : s)))
+  assert.ok(!matchesVideoFixes(samples, out.samples.map(s => ({ ...s, t: s.t + 1 }))))
+  assert.throws(() => videoVbo({samples: samples.slice(0, 1), meta}))
+  assert.throws(() => videoVbo({samples: [...samples].reverse(), meta}))
+})
 test('VBO 跨午夜保持间隔，忽略重复时间，拒绝倒退及越界坐标', () => {
   const header = '[laptiming]\nStart -6840 1800 -6841 1800\n[column names]\ntime lat long velocity\n[data]\n'
   const row = (t: string) => t + ' 1800 -6840 60\n'
@@ -487,7 +571,16 @@ test('手机和桌面模式 iPad 不限制系统文件选择器，电脑保留�
       assert.equal(pickerAccept(types, { userAgent, maxTouchPoints: 0 }), types)
   }
 })
-test('统一入口按文件类型识别，顺序无关，同类重复或混入未知文件时整批拒绝', () => {
+test('工作台仅把两份 GPS 日志转到对比页，视频配对仍走原入口', () => {
+  const files = (...names: string[]) => names.map(name => ({ name } as File))
+  assert.ok(isGpsPair(files('A.DLAP', 'B.dlap')))
+  assert.ok(isGpsPair(files('A.vbo', 'B.dlap')))
+  assert.ok(isGpsPair(files('A.VBO', 'B.vbo')))
+  assert.ok(!isGpsPair(files('A.dlap')))
+  assert.ok(!isGpsPair(files('A.dlap', 'B.mp4')))
+  assert.ok(!isGpsPair(files('A.dlap', 'B.vbo', 'C.dlap')))
+})
+test('单视频素材入口按文件类型识别，顺序无关，同类重复或混入未知文件时整批拒绝', () => {
   const file = (name: string) => ({ name, type: '' } as File)
   const video = file('原片.MOV'), log = file('比赛.DLAP')
   assert.deepEqual(selectMedia([video, log]), { video, log })
