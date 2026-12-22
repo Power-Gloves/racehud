@@ -1,5 +1,5 @@
 import type { Sample } from '../../types'
-import { lowerBound } from '../../telemetry/laps'
+import { interpolateSampleAt, lowerBound } from '../../telemetry/laps'
 import { gapMs } from '../../tracks/position'
 import { valid } from '../../tracks/coordinates'
 import { stats, trackProjection } from '../stats'
@@ -57,24 +57,63 @@ function number(c: C, s: string, x: number, y: number, size: number, width: numb
   c.restore()
 }
 
-function drawMap(c: C, f: HudFrame, track: Sample[]) {
+interface MapStyle {
+  accent: string
+  right?: boolean
+  turnBadge: (c: C, name: string) => void
+  arrow: string
+}
+
+// 开放路线或无法定位到参考圈时，按时间回放真实轨迹，跳过 GPS 中断。
+function trail(c: C, f: HudFrame, start: Sample, proj: (lat: number, lng: number) => [number, number]) {
+  const { samples, playheadT, current } = f
+  if (!current || playheadT <= start.t) return
+  const first = lowerBound(samples, start.t), last = lowerBound(samples, playheadT)
+  const step = Math.max(1, Math.ceil((last - first) / 600))
+  let previous = start
+  c.beginPath()
+  c.moveTo(...proj(start.lat, start.lng))
+  function add(p: Sample) {
+    if (valid(p)) {
+      const [x, y] = proj(p.lat, p.lng)
+      if (!valid(previous) || p.t - previous.t > gapMs * step) c.moveTo(x, y)
+      else c.lineTo(x, y)
+    }
+    previous = p
+  }
+  for (let i = first; i < last; i += step) add(samples[i])
+  add(current)
+  c.stroke()
+}
+
+export function drawMap(c: C, f: HudFrame, track: Sample[], style?: MapStyle) {
+  const { accent, right, turnBadge } = style ?? {}
   const p = f.current
   if (!p || !valid(p) || track.length < 2) return
   const course = courses.get(track)
   const { path, proj } = course ?? trackProjection(track, 59, 60, 240, 128)
   const hit = course?.at(p)
   c.save()
+  if (right) c.translate(1562, 0)
   c.lineWidth = 7.5
   c.strokeStyle = '#071931d0'
   c.stroke(path)
   c.lineWidth = 4.4
   c.strokeStyle = white
   c.stroke(path)
-  if (hit && hit.distance > 0) {
-    c.setLineDash([hit.distance, 1e6])
-    c.strokeStyle = '#318dff'
-    c.stroke(path)
-    c.setLineDash([])
+  const startT = f.currentLap?.startT ?? f.samples[0]?.t
+  const start = interpolateSampleAt(f.samples, startT)
+  if (start && valid(start)) {
+    const arc = hit && course?.progress(start, hit.distance, f.playheadT - startT)
+    c.save()
+    c.strokeStyle = accent ?? '#318dff'
+    if (!arc) trail(c, f, start, proj)
+    else if (arc.run > 0) {
+      c.setLineDash([arc.run, arc.length - arc.run])
+      c.lineDashOffset = -arc.origin
+      c.stroke(path)
+    }
+    c.restore()
   }
   if (f.finishLine && valid(f.finishLine.a) && valid(f.finishLine.b)) {
     const { a, b } = f.finishLine
@@ -85,7 +124,7 @@ function drawMap(c: C, f: HudFrame, track: Sample[]) {
       c.translate((x + u) / 2, (y + v) / 2)
       c.rotate(Math.atan2(v - y, u - x))
       rect(c, -9, -3.5, 18, 7, ink)
-      rect(c, -8, -2, 16, 4, yellow)
+      rect(c, -8, -2, 16, 4, accent ?? yellow)
       c.restore()
     }
   }
@@ -93,17 +132,20 @@ function drawMap(c: C, f: HudFrame, track: Sample[]) {
   if (x >= 45 && x <= 313 && y >= 45 && y <= 203) {
     circle(c, x, y, 12, ink)
     circle(c, x, y, 9.5, white)
-    circle(c, x, y, 7, yellow)
+    circle(c, x, y, 7, accent ?? yellow)
   }
   const part = hit?.part
   if (course && part?.name.startsWith('T')) {
-    c.translate(50, course.bottom + 20)
-    shape(c, 'M4 0H95L86 32H4Q0 32 0 28V4Q0 0 4 0Z', '#06152bda')
-    shape(c, 'M95 0h6l-9 32h-6Z', yellow)
-    number(c, part.name, 28, 25, 25, 46, white)
-    c.translate(69, 0)
+    c.translate(right ? 207 : 50, course.bottom + 20)
+    if (turnBadge) turnBadge(c, part.name)
+    else {
+      shape(c, 'M4 0H95L86 32H4Q0 32 0 28V4Q0 0 4 0Z', '#06152bda')
+      shape(c, 'M95 0h6l-9 32h-6Z', yellow)
+      number(c, part.name, 28, 25, 25, 46, white)
+    }
+    c.translate(style ? 62 : 69, 0)
     if (part.direction === '左弯') c.scale(-1, 1)
-    c.strokeStyle = yellow
+    c.strokeStyle = style?.arrow ?? yellow
     c.lineWidth = 3.3
     c.stroke(new Path2D('M-7 24V15Q-7 10-1 10H8M2 4L8 10L2 16'))
   }
@@ -158,7 +200,8 @@ function speedPanel(c: C, f: HudFrame, v: Readings, top: number) {
   shape(c, 'M151 37h7L122 168h-7Z', blue)
   number(c, v.speed, 62, 127, 110, 110)
   text(c, v.unit, 63, 154, 18, ink, sans, 'center')
-  const { points, peak, begin } = recentSpeed(f)
+  const history = recentSpeed(f)
+  const { points, peak } = history
   const display = Math.round(peak * (f.unit === 'mph' ? .621371 : 1))
   text(c, '近 6 秒', 165, 68, 16, gray, sans)
   text(c, '峰值', 236, 68, 15, gray, sans)
@@ -170,29 +213,35 @@ function speedPanel(c: C, f: HudFrame, v: Readings, top: number) {
   const fill = c.createLinearGradient(0, 84, 0, 155)
   fill.addColorStop(0, '#238cffc0')
   fill.addColorStop(1, '#134ff70a')
+  speedCurve(c, f, history, top, 151, 145, 166, 57, fill, '#79c4ff', yellow)
+  c.restore()
+}
+
+export function speedCurve(c: C, f: HudFrame, { points, begin }: ReturnType<typeof recentSpeed>,
+  top: number, left: number, bottom: number, width: number, height: number,
+  fill: CanvasGradient, stroke: string, dot: string) {
   const curve = new Path2D(), area = new Path2D()
   let x = 0, y = 0
   points.forEach((s, i) => {
     const split = !i || s.t - points[i - 1].t > gapMs
-    if (i && split) area.lineTo(x, 155)
-    x = 151 + (s.t - begin) / 6000 * 166
-    y = 145 - Math.min(1, Math.max(0, s.speed / top)) * 57
+    if (i && split) area.lineTo(x, bottom + 10)
+    x = left + (s.t - begin) / 6000 * width
+    y = bottom - Math.min(1, Math.max(0, s.speed / top)) * height
     if (split) {
-      area.moveTo(x, 155)
+      area.moveTo(x, bottom + 10)
       curve.moveTo(x, y)
     } else curve.lineTo(x, y)
     area.lineTo(x, y)
   })
   if (points.length) {
-    area.lineTo(x, 155)
+    area.lineTo(x, bottom + 10)
     c.fillStyle = fill
     c.fill(area)
-    c.strokeStyle = '#79c4ff'
+    c.strokeStyle = stroke
     c.lineWidth = 2.4
     c.stroke(curve)
-    if (points[points.length - 1].t === f.playheadT) circle(c, x, y, 5.5, yellow)
+    if (points[points.length - 1].t === f.playheadT) circle(c, x, y, 5.5, dot)
   }
-  c.restore()
 }
 
 function wheel(c: C, angle: number | null) {
@@ -244,6 +293,11 @@ function loadPanel(c: C, f: HudFrame) {
     c.rotate(tau / 36)
   }
   c.restore()
+  drawInertia(c, f)
+  c.restore()
+}
+
+export function drawInertia(c: C, f: HudFrame, accent?: string) {
   function ball(s: Sample) {
     const { x, y } = inertia(s.gLat, s.gLong)
     const length = Math.hypot(x, y)
@@ -260,16 +314,15 @@ function loadPanel(c: C, f: HudFrame) {
       if (!Number.isFinite(p.length)) break
       c.lineTo(p.x, p.y)
     }
-    c.strokeStyle = '#3483ff'
+    c.strokeStyle = accent ?? '#3483ff'
     c.lineWidth = 3
     c.stroke()
-    circle(c, g.x, g.y, 12, '#ffdc2340')
+    circle(c, g.x, g.y, 12, accent ? accent + '40' : '#ffdc2340')
     circle(c, g.x, g.y, 7.2, white)
-    circle(c, g.x, g.y, 5.6, yellow)
+    circle(c, g.x, g.y, 5.6, accent ?? yellow)
     text(c, g.length.toFixed(2), -10, 79, 25, white, sans, 'center')
-    text(c, 'G', 21, 79, 19, yellow, sans)
+    text(c, 'G', 21, 79, 19, accent ?? yellow, sans)
   } else text(c, '—', 0, 79, 24, gray, sans, 'center')
-  c.restore()
 }
 
 export const kerbTheme: Theme = {

@@ -23,6 +23,8 @@ import { inertia } from '../src/themes/inertia'
 import { steeringAngle } from '../src/themes/steering'
 import { previewFrame } from '../src/themes/studio/preview'
 import { recentSpeed } from '../src/themes/studio/kerb'
+import { speedScale } from '../src/themes/studio/formula'
+import { gpsCourse, lapArc } from '../src/themes/studio/gpsCourse'
 import { getTheme, THEMES } from '../src/themes'
 
 import { videoLayout } from '../src/themes/layout'
@@ -363,8 +365,46 @@ test('蓝黄路肩只统计最近六秒，含当前插值点，回拖时不带�
   assert.deepEqual(result.points.map(s => s.t), [1000, 2000, 4000, 5000, 6000, 6300])
   assert.deepEqual(at(7000, 65).points.map(s => s.t), [1000, 2000, 4000, 5000, 6000, 7000])
 })
+test('无三维赛道也能按 GPS 走线定位左右弯，回拖位置一致', () => {
+  // 八字闭环包含方向相反的两个弯。
+  const track = previewFrame.samples.map((s, i, all) => {
+    const a = i * Math.PI * 2 / (all.length - 1)
+    return { ...s, lat: 30 + .0003 * Math.sin(2 * a), lng: 114 + .00075 * Math.sin(a) }
+  })
+  const course = gpsCourse(track)!
+  assert.deepEqual(course.parts.filter(p => p.name.startsWith('T')).map(p => p.direction), ['右弯', '左弯'])
+  const at = course.at(track[170])!
+  assert(at > course.at(track[50])! && at < course.length)
+  assert.equal(course.at({ ...track[170], lapNum: 6 }), at)
+  assert.equal(course.at({ ...track[170], lat: 40 }), undefined)
+})
+test('未闭合、数据断档或未分圈的 GPS 轨迹不生成弯号', () => {
+  const track = previewFrame.samples
+  assert.equal(gpsCourse(track.slice(0, 130)), undefined)
+  assert.equal(gpsCourse(track.filter((_, i) => i < 10 || i > 20)), undefined)
+  assert.equal(gpsCourse(track.map(s => ({ ...s, lapNum: 0 }))), undefined)
+})
+test('小地图由实际起跑线开始，跨模型零点继续，过线重置', () => {
+  assert.equal(lapArc(780, 780, 900, 0), 0)
+  assert.equal(lapArc(780, 779, 900, 50), 0)
+  assert.equal(lapArc(780, 850, 900, 4000), 70)
+  assert.equal(lapArc(780, 20, 900, 10000), 140)
+  assert.equal(lapArc(780, 779, 900, 60000), 899)
+})
+test('方程式机械表按整场极速选量程，英里和公里的刻度均能覆盖最高读数', () => {
+  assert.equal(speedScale(65, 'kph'), 80)
+  assert.equal(speedScale(120, 'mph'), 80)
+  assert.equal(speedScale(120, undefined), 120)
+  for (const top of [80.4, 142, 208, 358]) {
+    for (const unit of ['mph', 'kph'] as const) {
+      const maximum = speedScale(top, unit)
+      assert.equal(maximum % 8, 0)
+      assert(maximum >= top * (unit === 'mph' ? .621371 : 1))
+    }
+  }
+})
 test('新旧主题 ID 无重复，旧收藏能映射到可用布局', () => {
-  const ids = ['minimal','kerb','custom','custom-no-lap','slipstream','apex','chrono','air','endurance','heritage','sprint','tide','touring']
+  const ids = ['minimal','kerb','rossa','papaya','silver','charge','custom','custom-no-lap','slipstream','apex','chrono','air','endurance','heritage','sprint','tide','touring']
   assert.deepEqual(THEMES.map(t => t.id).sort(), ids.sort())
   for (const [id, target] of Object.entries({ neon:'slipstream', f1:'apex', jdm:'endurance', race:'chrono', roadbook:'endurance', azure:'apex', mint:'air', coral:'heritage' })) {
     assert.equal(getTheme(id).id, target)

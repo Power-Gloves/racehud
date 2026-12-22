@@ -19,7 +19,7 @@
 }
 .release-nav {
   display: grid;
-  grid-template-columns: repeat(10, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(55px, 1fr));
   padding: 10px 20px;
   gap: 4px;
   background: #19191b;

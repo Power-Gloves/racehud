@@ -13,6 +13,7 @@ const images = import.meta.glob<string>('./history/*.{jpg,png}', {
   import: 'default',
 })
 const dimensions: Record<string, [number, number]> = {
+  '3.1.3': [1920, 1080],
   '3.0.0': [1080, 810],
   '2.5.0': [1404, 389],
   '2.4.0': [1382, 318],
@@ -22,6 +23,18 @@ const dimensions: Record<string, [number, number]> = {
   '2.0.0': [960, 540],
 }
 const releases = [
+  {
+    version: '3.1.3',
+    date: '2026-12-22',
+    title: '方程式主题与小地图进度',
+    icon: '◩',
+    items: [
+      '工作台新增法拉利红、迈凯伦橙、梅赛德斯银、红牛蓝和蓝黄路肩，共 17 套主题。',
+      '这五套主题的小地图会高亮本圈已跑路线，过线重置。未匹配赛道时，可根据完整 GPS 圈估算弯号和方向。',
+      '三维复盘新增温州梦工厂，更新车模和车手，调快滚轮缩放。',
+    ],
+    shots: [{ src: images['./history/formula.jpg'], label: '四套方程式主题预览' }],
+  },
   {
     version: '3.1.2',
     date: '2026-12-22',
