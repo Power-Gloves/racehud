@@ -1,3 +1,4 @@
+import { lowerBound } from '../telemetry/laps'
 import type { HudFrame } from './types'
 
 // 仅用于 HUD 示意。轴距沿用卡丁车模型，传动比为演示假设，不能还原反打或侧滑。
@@ -18,13 +19,7 @@ export function steeringAngle({ samples, playheadT: t, current, meta }: HudFrame
   // 无航向列的 VBO 会用 0 填充横向 G，不能把它当作直行。
   if (meta.columns.includes('velocity') && !meta.columns.includes('heading')) return null
   // 以播放时间为中心平滑横向 G。拖动时间轴和不同帧率导出得到相同的角度。
-  let lo = 0,
-    hi = samples.length
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1
-    if (samples[mid].t < t) lo = mid + 1
-    else hi = mid
-  }
+  let lo = lowerBound(samples, t)
   if (lo && samples[lo].t !== t && samples[lo].t - samples[lo - 1].t > 500) return null
   if (current.speed < 6) return 0
   let sum = 0,

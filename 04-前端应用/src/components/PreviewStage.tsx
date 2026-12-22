@@ -340,15 +340,6 @@ function PauseIcon({ className }: { className?: string }) {
   )
 }
 
-function UndoIcon({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 34 34" className={className} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M9 14h13a6 6 0 0 1 0 12h-7" />
-      <path d="M9 14l5-5M9 14l5 5" />
-    </svg>
-  )
-}
-
 function RotateIcon({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 35 28" className={className} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

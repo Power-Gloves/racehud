@@ -58,6 +58,16 @@ export function deriveLaps(samples: Sample[]) {
   return { laps, bestLap }
 }
 
+export function lowerBound(samples: Sample[], t: number) {
+  let lo = 0, hi = samples.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (samples[mid].t < t) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
 /**
  * 在两个相邻 sample 之间按时间线性插值，让数字按视频帧率平滑过渡而不是 10Hz 跳变。
  * heading 用最短角差插值；圈号 / 标志位等离散字段不插值（取左侧 sample）。

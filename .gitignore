@@ -2,6 +2,7 @@ node_modules/
 dist/
 .vite/
 *.log
+*.tsbuildinfo
 03-后端服务/uploads/
 01-数据样本/*.mp4
 01-数据样本/*.mov

@@ -1,5 +1,5 @@
 import type { LapInfo, Sample } from '../types'
-import { interpolateSampleAt } from './laps'
+import { interpolateSampleAt, lowerBound } from './laps'
 import { gpsToVideo } from './time'
 
 export interface ComparableLap {
@@ -29,16 +29,6 @@ export function getComparableLaps(
     const points = [start, ...samples.slice(first, last).filter(s => s.t > lap.startT && s.t < lap.endT), end]
     return [{ lap, samples: points, videoStartSec, videoEndSec }]
   })
-}
-
-function lowerBound(samples: Sample[], t: number) {
-  let lo = 0, hi = samples.length
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1
-    if (samples[mid].t < t) lo = mid + 1
-    else hi = mid
-  }
-  return lo
 }
 
 export function compareTimeAt(lap: ComparableLap, elapsedSec: number) {
