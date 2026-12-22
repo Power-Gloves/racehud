@@ -22,6 +22,7 @@ import { time, values } from '../src/themes/studio/graphics'
 import { inertia } from '../src/themes/inertia'
 import { steeringAngle } from '../src/themes/steering'
 import { previewFrame } from '../src/themes/studio/preview'
+import { recentSpeed } from '../src/themes/studio/kerb'
 import { getTheme, THEMES } from '../src/themes'
 
 import { videoLayout } from '../src/themes/layout'
@@ -348,8 +349,22 @@ test('新主题圈时按播放时刻计算，毫秒进位和单位换算准确',
   assert.equal(values({...frame,current:{...sample(0),speed:Infinity,bestCompare:NaN}}).delta, '—')
   assert.equal(values({...frame,playheadT:100000}).elapsed, '00:59.750')
 })
+test('蓝黄路肩只统计最近六秒，含当前插值点，回拖时不带入未来峰值', () => {
+  const samples = [98, 52, 48, NaN, 47, 40, 41, 65].map((speed, i) => ({
+    ...previewFrame.samples[0], t: i * 1000, speed,
+  }))
+  const at = (t: number, speed: number) => recentSpeed({
+    ...previewFrame, samples, playheadT: t, current: { ...samples[0], t, speed },
+  })
+  assert.equal(at(6000, 41).peak, 98)
+  assert.equal(at(6900, 62.6).peak, 62.6)
+  const result = at(6300, 48.2)
+  assert.equal(result.peak, 52)
+  assert.deepEqual(result.points.map(s => s.t), [1000, 2000, 4000, 5000, 6000, 6300])
+  assert.deepEqual(at(7000, 65).points.map(s => s.t), [1000, 2000, 4000, 5000, 6000, 7000])
+})
 test('新旧主题 ID 无重复，旧收藏能映射到可用布局', () => {
-  const ids = ['minimal','custom','custom-no-lap','slipstream','apex','chrono','air','endurance','heritage','sprint','tide','touring']
+  const ids = ['minimal','kerb','custom','custom-no-lap','slipstream','apex','chrono','air','endurance','heritage','sprint','tide','touring']
   assert.deepEqual(THEMES.map(t => t.id).sort(), ids.sort())
   for (const [id, target] of Object.entries({ neon:'slipstream', f1:'apex', jdm:'endurance', race:'chrono', roadbook:'endurance', azure:'apex', mint:'air', coral:'heritage' })) {
     assert.equal(getTheme(id).id, target)

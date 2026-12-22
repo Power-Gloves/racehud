@@ -53,50 +53,8 @@ export interface Theme {
   id: string
   name: string
   preview: ThemePreview
+  /** 供依赖赛道数据的主题按需准备地图。缩略图只绘制 GPS 轨迹。 */
+  prepare?(samples: Sample[]): Promise<void>
   /** 主题在画布上画 HUD 的所有元素（widget、装饰等） */
   drawHud(ctx: CanvasRenderingContext2D, frame: HudFrame): void
-}
-
-/** 颜色插值工具（绿→黄→红 等渐变常用） */
-export function lerpColor(stops: { at: number; rgb: [number, number, number] }[], ratio: number): string {
-  const r = Math.max(0, Math.min(1, ratio))
-  for (let i = 1; i < stops.length; i++) {
-    if (r <= stops[i].at) {
-      const a = stops[i - 1], b = stops[i]
-      const t = (r - a.at) / (b.at - a.at)
-      const rgb = a.rgb.map((c, j) => Math.round(c + (b.rgb[j] - c) * t))
-      return `rgb(${rgb.join(',')})`
-    }
-  }
-  const last = stops[stops.length - 1].rgb
-  return `rgb(${last.join(',')})`
-}
-
-/** 在指定 box 内画带阴影的文字 */
-export function drawTextWithShadow(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  x: number,
-  y: number,
-  opts: {
-    font: string
-    color: string
-    align?: CanvasTextAlign
-    baseline?: CanvasTextBaseline
-    shadow?: { color: string; blur: number; offsetX?: number; offsetY?: number }
-  },
-) {
-  ctx.save()
-  ctx.font = opts.font
-  ctx.fillStyle = opts.color
-  ctx.textAlign = opts.align ?? 'left'
-  ctx.textBaseline = opts.baseline ?? 'alphabetic'
-  if (opts.shadow) {
-    ctx.shadowColor = opts.shadow.color
-    ctx.shadowBlur = opts.shadow.blur
-    ctx.shadowOffsetX = opts.shadow.offsetX ?? 0
-    ctx.shadowOffsetY = opts.shadow.offsetY ?? 0
-  }
-  ctx.fillText(text, x, y)
-  ctx.restore()
 }

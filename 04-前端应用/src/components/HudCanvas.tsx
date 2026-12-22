@@ -22,6 +22,14 @@ interface Props {
 export default function HudCanvas({ theme, frame, designWidth, designHeight }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [fontsReady, setFontsReady] = useState(false)
+  const [prepared, setPrepared] = useState<Theme | null>(null)
+  const samples = frame.samples
+  useEffect(() => {
+    let active = true
+    setPrepared(null)
+    theme.prepare?.(samples).then(() => { if (active) setPrepared(theme) })
+    return () => { active = false }
+  }, [theme, samples])
   useEffect(() => { let active = true; loadHudFonts().then(() => { if (active) setFontsReady(true) }).catch(() => {}); return () => { active = false } }, [])
 
   useEffect(() => {
@@ -32,7 +40,7 @@ export default function HudCanvas({ theme, frame, designWidth, designHeight }: P
     // 用 frame 里的尺寸（外层保证它和 designWidth/Height 一致）
     ctx.clearRect(0, 0, canvas.width, canvas.height)
     renderHud(ctx, theme, frame)
-  }, [theme, frame, fontsReady])
+  }, [theme, frame, fontsReady, prepared])
 
   return (
     <canvas

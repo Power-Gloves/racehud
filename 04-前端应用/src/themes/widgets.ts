@@ -8,7 +8,6 @@ import { lapClock } from './../telemetry/session'
  * 设计理念：每个函数接收 box 区域 + 数据 + 配色，画到 ctx。
  */
 import type { HudFrame } from './types'
-import { lerpColor } from './types'
 
 /** 通用配置：一个 widget 的"皮肤" */
 export interface WidgetSkin {

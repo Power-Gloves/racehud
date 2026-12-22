@@ -67,7 +67,7 @@ export interface ExportOptions {
 
 /** 启动一次导出。成功后返回已写入磁盘的文件。 */
 export async function exportVideo(opts: ExportOptions): Promise<Blob> {
-  await loadHudFonts()
+  await Promise.all([loadHudFonts(), opts.theme.prepare?.(opts.data.samples)])
   const { videoFile, theme, onProgress, signal } = opts
   if (signal?.aborted) throw new Error('用户取消导出')
 
