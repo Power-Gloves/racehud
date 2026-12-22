@@ -1,6 +1,6 @@
 import { inertia } from '../themes/inertia'
 import { memo, useMemo } from 'react'
-import type { Track } from '../tracks/coordinates'
+import type { Point } from '../tracks/coordinates'
 import type { Sample } from '../types'
 
 const icons = {
@@ -46,7 +46,7 @@ export function MiniMap({
   position,
   second,
 }: {
-  track: Track
+  track: { sections: readonly Point[] }
   second?: { x: number; z: number }
   position?: { x: number; z: number }
 }) {

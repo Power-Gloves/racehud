@@ -23,6 +23,25 @@ const dimensions: Record<string, [number, number]> = {
 }
 const releases = [
   {
+    version: '3.1.2',
+    date: '2026-12-22',
+    title: '赛道匹配与逐弯秒差',
+    icon: '◩',
+    items: [
+      '赛道库新增顺德、沙井、从化、成都 67 号 A 布局和天津极速星辰，感谢 MyCarting 提供模型。',
+      '导入含完整圈的 GPS 日志，系统按走线匹配新增赛道。自动标定仅对本次导入生效。',
+      '未匹配三维赛道时，起点接近、方向相同且走线吻合的完整圈可以做二维对比。',
+      '切换「累计秒差」和「分段秒差」。红色表示 B 慢，绿色表示 B 快。',
+      '悬停曲线预览两圈用时，点击弯道编号或柱子放大该段，点「全圈」恢复。',
+      '二维和视频对比可切换走线、速度和时间损失地图，选中弯道后可循环播放。',
+    ],
+    shots: [
+      { src: images['./history/mycarting-library.png'], label: '共享赛道库' },
+      { src: images['./history/gps-analysis.png'], label: 'GPS 二维对比' },
+      { src: images['./history/gps-sectors.png'], label: '分段秒差' },
+    ],
+  },
+  {
     version: '3.1.1',
     date: '2026-12-21',
     title: '视频提取 VBO 与逐弯对比',
@@ -463,14 +482,16 @@ function History({ onClose }: Pick<Props, 'onClose'>) {
                     </a>
                   ))}
                 </div>
-                {(version === '3.1.0' || !i) && (
+                {(version === '3.1.0' || version === '3.1.1' || !i) && (
                   <a
                     className="inline-block mt-3 text-blue-300 hover:underline"
-                    href={'https://github.com/Power-Gloves/racehud/releases/tag/v' + version}
+                    href={!i
+                      ? 'https://github.com/Power-Gloves/racehud/releases/download/v3.1.0/demo.vbo'
+                      : 'https://github.com/Power-Gloves/racehud/releases/tag/v' + version}
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    查看图文教程与示例日志 ↗
+                    {i ? '查看图文教程与示例日志 ↗' : '下载麦浪模拟日志 ↓'}
                   </a>
                 )}
                 {!i && (

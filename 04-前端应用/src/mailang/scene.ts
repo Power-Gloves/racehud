@@ -1,3 +1,4 @@
+import { modelCircuit } from './modelCircuit'
 import { overviewBounds, overviewPose } from './overview'
 import type { CameraPose } from './movieCamera'
 import { smartShot } from './smartShot'
@@ -96,7 +97,8 @@ export function createTrack(
       blur.render(scene, camera, focus)
     else renderer.render(scene, camera)
   }
-  const circuit = buildCircuit(
+  const shared = track.source === 'model'
+  const circuit = shared ? modelCircuit(scene, track, host) : buildCircuit(
     scene,
     renderer.capabilities.getMaxAnisotropy(),
     track,
@@ -130,7 +132,7 @@ export function createTrack(
     parent.add(m)
     return m
   }
-  box(0, -1.14, 0, width, 2, depth, 0x222a33)
+  if (!shared) box(0, -1.14, 0, width, 2, depth, 0x222a33)
   if (track.id === 'mailang') {
     for (const z of [1789, 2010])
       box(-42.5, 2.55, (z - 1152) / 15, 0.42, 5.1, 0.42, 0xeeeeee)
@@ -151,9 +153,11 @@ export function createTrack(
     box(77, 3.46, 46, 37, 0.22, 0.26, 0xff7133)
   }
   const scenery: T.Mesh[] = []
-  scene.traverse(o => {
+  const collect = (o: T.Object3D) => {
     if (o instanceof T.Mesh && !(o.material instanceof T.ShadowMaterial)) scenery.push(o)
-  })
+  }
+  scene.traverse(collect)
+
   function actor(color?: number) {
     mats = new Map()
     const kart = new T.Group()
@@ -389,6 +393,7 @@ export function createTrack(
     look: Look,
     path: ReplayPath,
   ) {
+    if (loading) { redraw = () => frame(samples, time, look, path); return }
     primary.pose(samples, time, look, path, true)
     if (settings?.closeUp !== look.closeUp) last = undefined
     settings = look
@@ -429,7 +434,7 @@ export function createTrack(
       camera.position
         .copy(p)
         .addScaledVector(forward, look.closeUp && !smart ? -4.4 : -14)
-      camera.position.y = look.closeUp && !smart ? 1.95 : 9
+      camera.position.y = (look.closeUp && !smart ? 1.95 : 9) + (shared ? p.y - .16 : 0)
       controls.target.copy(p)
     } else {
       const relative = camera.position.clone().sub(controls.target)
@@ -457,6 +462,7 @@ export function createTrack(
     target: number,
     pose?: CameraPose,
   ) {
+    if (loading) { redraw = () => multi(frames, target, pose); return }
     if (cameraTarget !== target) {
       last = undefined
       cameraTarget = target
@@ -484,13 +490,30 @@ export function createTrack(
     if (pose) {
       camera.position.copy(pose.eye)
       controls.target.copy(pose.aim)
+      if (shared) {
+        const lift = circuit.height(pose.aim.x, pose.aim.z)
+        camera.position.y += lift
+        controls.target.y += lift
+      }
       controls.update()
     } else follow(settings, frames)
     render()
   }
+  let loading = shared
+  let redraw: (() => void) | undefined
+  const original = new Set(scene.children)
+  const ready = 'ready' in circuit ? circuit.ready.then(ok => {
+    if (dead || !ok) return false
+    for (const o of scene.children) if (!original.has(o)) o.traverse(collect)
+    loading = false
+    if (redraw) redraw()
+    else render()
+    redraw = undefined
+    return true
+  }) : Promise.resolve(true)
   view('全景')
   return {
-    track,
+    track, ready,
     // 编码期间复用当前渲染器，固定输出像素，避免创建第二套 4K 纹理和车模。
     capture(width: number, height: number) {
       const prior = {
@@ -511,7 +534,7 @@ export function createTrack(
           car.trail.material.uniforms.viewport.value.set(w, h),
         )
       }
-      const restoreLight = movieLighting(scene, scenery, span, renderer.capabilities.maxTextureSize, circuit)
+      const restoreLight = movieLighting(scene, scenery, span, renderer.capabilities.maxTextureSize, 'grass' in circuit ? circuit : undefined)
       // 两车复用同一张柔边接触阴影，避免次车底下出现硬边黑盘。
       const shadows = actors.slice(1).map(({ ground }) => {
         const previous = ground.material
@@ -566,6 +589,7 @@ export function createTrack(
       ...controls.target.toArray(),
     ],
     clearCars() {
+      redraw = undefined
       actors.forEach((c) => c.hide())
       render()
     },

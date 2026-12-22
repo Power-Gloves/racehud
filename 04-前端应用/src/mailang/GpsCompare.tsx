@@ -1,8 +1,12 @@
+import { autoLayout, knownLayout } from '../tracks/autoLayout'
+import { gpsPair } from '../tracks/gpsPair'
+import { prepareTelemetry } from '../telemetry/prepare'
+import LapCompare from '../components/LapCompare'
 import { useEffect, useRef, useState } from 'react'
 import { ModeHeader } from '../components/ModeHeader'
 import { pickerAccept } from '../components/pickerAccept'
 import { parseTelemetryFile } from '../telemetry'
-import { catalog, identify } from '../tracks/catalog'
+import { catalog } from '../tracks/catalog'
 import { stored } from '../tracks/library'
 import { best, driverLaps, gpsOnly, validRuns, zero } from '../tracks/sessions'
 import { useLook, type Look } from './Appearance'
@@ -16,7 +20,9 @@ async function prepare(files: File[], smoothing: Look['smoothing']) {
   const drivers = await Promise.all(
     files.map(async (file, i) => {
       try {
-        const { samples, meta } = await parseTelemetryFile(file)
+        const raw = await parseTelemetryFile(file)
+        const { samples, meta } = raw.samples.some(p => (p.lapNum ?? 0) > 0)
+          ? raw : prepareTelemetry(raw, null, !!raw.meta.fileLine).data
         if (samples.length < 2) throw Error('缺少有效 GPS 采样')
         return {
           ...zero,
@@ -25,6 +31,7 @@ async function prepare(files: File[], smoothing: Look['smoothing']) {
           samples,
           duration: 0,
           relativeTime: meta.relativeTime,
+          useTrackGate: meta.deltaSource === 'gps' && !meta.fileLine,
         }
       } catch (err) {
         throw Error(
@@ -35,11 +42,14 @@ async function prepare(files: File[], smoothing: Look['smoothing']) {
   )
   const [a, b] = drivers
   const layouts = [...catalog, ...stored().map((s) => s.layout)]
-  const items = gpsOnly(a.samples, layouts).filter((item) => item.lap.lapNum > 0)
+  const items = gpsOnly(a.samples, layouts, a.useTrackGate).filter((item) => item.lap.lapNum > 0)
   if (!items.length) throw Error('A 未找到完整圈，请检查赛道库和过线次数。')
-  const first = items.find((i) => i.lap.isBest) ?? items[0]
-  const layout = identify(first.samples, layouts)
-  if (!layout) throw Error('A 未匹配到赛道，请先在赛道库中添加对应布局。')
+  const layout = knownLayout(items, layouts) ?? await autoLayout(a.samples, items)
+  if (!layout) {
+    const flat = gpsPair(items, b && gpsOnly(b.samples, layouts, b.useTrackGate))
+    if (!flat) throw Error(b ? '两份日志无法对齐，请检查赛道、方向、计时线和完整圈。' : '未匹配三维赛道，二维对比需要两个同向完整圈。')
+    return { kind: 'flat' as const, flat, samples: a.samples }
+  }
   const runs = validRuns(items, layout, smoothing, a)
   if (!runs.length) throw Error('A 没有定位连续的有效圈，请更换日志。')
   const ref = best(runs)
@@ -50,7 +60,7 @@ async function prepare(files: File[], smoothing: Look['smoothing']) {
       throw Error('B 未找到与 A 可对比的完整圈。请检查是否同一赛道、布局和方向，以及是否有两次完整过线。')
     groups.push({ driver: b, runs: other })
   } else if (runs.length < 2) throw Error('A 只有一个有效圈，请再选择一份 GPS 日志。')
-  return { layout, first: ref.item, items, initialGroups: groups }
+  return { kind: 'scene' as const, layout, first: ref.item, items, initialGroups: groups }
 }
 
 type Props = { files: File[]; work: () => void; track: () => void }
@@ -83,6 +93,7 @@ export default function GpsCompare({ files, work, track }: Props) {
   useEffect(() => {
     function escape(e: KeyboardEvent) {
       if (e.key === 'Escape' && !e.repeat && !e.defaultPrevented && !e.isComposing) {
+        if (ready?.kind === 'flat') return
         if (ready) setReady(undefined)
         else work()
       }
@@ -111,6 +122,8 @@ export default function GpsCompare({ files, work, track }: Props) {
     slot.current = index
     picker.current?.click()
   }
+  if (ready?.kind === 'flat') return <LapCompare laps={ready.flat.laps} otherLaps={ready.flat.second}
+    initialLap={ready.flat.anchor} samples={ready.samples} unit="kph" onClose={work} onTrack={track} />
   if (ready) return <Duel {...ready} look={look} models={models} work={work} back={track} />
   return (
     <section

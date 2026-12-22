@@ -8,6 +8,7 @@ import { catalog, identify, defaultDevice } from '../src/tracks/catalog'
 import { prepareReplay } from '../src/mailang/replay'
 import { videoSectors } from '../src/tracks/videoSectors'
 import { analysisAt } from '../src/telemetry/lapAnalysis'
+import { plotRange, plotSections, plotWindow, scaleLimits, signed } from '../src/telemetry/comparePlot'
 import { registerLaps } from '../src/mailang/registration'
 function test(name: string, run: () => void) {
   run()
@@ -688,6 +689,41 @@ const makeRuns = (d: Driver) =>
 const aRuns = makeRuns(aDriver),
   bRuns = makeRuns(bDriver),
   cRuns = makeRuns(cDriver)
+test('对比曲线保留正负秒差与零线，局部速度轴自动适配', () => {
+  assert.equal(scaleLimits([.003, 5.461], true).min, 0)
+  assert.equal(scaleLimits([-.004, -1.205], true).max, 0)
+  for (const values of [[], [0], [-.02, .2]]) {
+    const { min, max } = scaleLimits(values, true)
+    assert(min < 0 && max > 0 && Number.isFinite(max - min))
+  }
+  const speed = scaleLimits([28, 60], false)
+  assert(speed.min > 0 && speed.min <= 28 && speed.max >= 60)
+  assert.equal(signed(-.0001, 3), '0.000')
+  assert.equal(signed(.127, 3), '+0.127')
+})
+
+test('放大分段保留插值端点，视频用实跑里程，三维用赛道里程或时间', () => {
+  const { analysis, rows } = videoSectors([aRuns[0].item, bRuns[0].item], aDriver.samples, [custom])
+  const distances = plotSections(analysis, rows, 'distance')
+  const times = plotSections(analysis, rows, 'timeA', true)
+  const track = plotSections(analysis, rows, 'distance', true)
+  rows.forEach((row, i) => {
+    assert.equal(times[i].from, row.start)
+    assert.equal(track[i].to, row.s.end)
+    assert.equal(distances[i].from, analysisAt(analysis, row.start, 'timeA')!.distance)
+  })
+  for (const key of ['distance', 'timeA'] as const) {
+    const end = analysis.points[analysis.points.length - 1][key]
+    const [from, to] = plotRange(end, end / 4, end)
+    assert(Math.abs(to - end) < 1e-6)
+    const points = plotWindow(analysis, key, from, to)
+    assert.deepEqual(points[0], analysisAt(analysis, from, key))
+    assert.deepEqual(points[points.length - 1], analysisAt(analysis, to, key))
+    assert.deepEqual(plotRange(0, 2 * end, end), [0, end])
+    assert.deepEqual(plotRange(0, 0, end), [0, end / 64])
+  }
+})
+
 test('双圈视频与三维共用弯道边界，各段秒差之和等于整圈差，点击入口同步 A 和 B', () => {
   const a = aRuns[0], b = bRuns[0]
   const { analysis, rows, source } = videoSectors([a.item, b.item], aDriver.samples, [custom])
@@ -833,5 +869,26 @@ test('全景与俯视在横竖屏完整容纳三个场地，赤鸢切换布局�
         }
       }
     }
+  }
+})
+
+import venues from '../src/tracks/mycarting.json'
+import { readFileSync } from 'node:fs'
+test('共享模型路径闭合、资源有效且不直接注册为固定标定', () => {
+  assert.equal(new Set(venues.map(v => v.id)).size, 5)
+  for (const {id, length, route} of venues) {
+    assert(!catalog.some(l => l.track.id === id))
+    const glb = readFileSync('public/mycarting/' + id + '.glb')
+    assert.equal(glb.toString('ascii', 0, 4), 'glTF')
+    assert.equal(glb.readUInt32LE(8), glb.length)
+    let total = 0
+    for (const [i, [x, h, z, left, right]] of route.entries()) {
+      assert(left > 2 && right > 2 && left + right < 30, id)
+      const [a, y, b] = route[(i + 1) % route.length]
+      const step = Math.hypot(x - a, z - b)
+      assert(step > 0 && step < 3 && Math.abs(h - y) < 1, id)
+      total += step
+    }
+    assert(Math.abs(total - length) < 4, id)
   }
 })

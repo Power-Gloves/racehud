@@ -1,3 +1,5 @@
+import LapComparisonChart from '../components/LapComparisonChart'
+import type { AnalysisPoint, LapAnalysis } from '../telemetry/lapAnalysis'
 import { extendRun } from './movieRange'
 import { ModeHeader } from '../components/ModeHeader'
 import { Movie } from './Movie'
@@ -211,7 +213,7 @@ export function Duel(props: Props) {
     >
       {runs.length < 2 ? (
         <section className="ml-studio duel">
-          <ModeHeader active="compare" context={<span>{layout.track.name}</span>} work={props.work} track={back} />
+          <ModeHeader active="compare" context={<span>{layout.track.name}{layout.track.source === 'model' ? ' · 自动标定' : ''}</span>} work={props.work} track={back} />
           <p>
             {runs.length
               ? '只有一个有效圈，可以再加入一位车手。'
@@ -391,11 +393,34 @@ function Player({
     if (t < windowStart || t >= windowEnd) repeat(false)
     setTime(t)
   }
-  const samples = pair.map((r, i) => read(r, current.times[i]))
+  const [preview, setPreview] = useState<AnalysisPoint | null>(null)
+  // 时间同步下速度按各自时钟读取，秒差始终取同一位置的过线时间差。
+  const pointAt = useCallback((position: number): AnalysisPoint => {
+    const t = distance ? a.axis.timeAt(position) : position
+    const { times, delta, s } = compareAt(a.axis, b.axis, t, distance)
+    return {
+      distance: distance ? position : s, timeA: t, timeB: times[1], delta, separation: 0,
+      speedA: read(a, times[0]).speed, speedB: read(b, times[1]).speed,
+    }
+  }, [a, b, distance])
+  const plot = useMemo(() => {
+    const extent = distance ? layout.length : limit
+    const points = Array.from({ length: 601 }, (_, i) => pointAt(extent * i / 600))
+    const series: LapAnalysis = { points, lengthA: layout.length, lengthB: layout.length, alignment: 'position', warning: '' }
+    const rows = data.rows.map(row => ({ ...row, start: a.axis.timeAt(row.s.start), end: a.axis.timeAt(row.s.end) }))
+    return { series, rows }
+  }, [pointAt, a, distance, layout, limit, data])
+  const axis = distance ? 'distance' : 'timeA'
+  const cursor = pointAt(distance ? current.s : time)
+  const shown = preview ? compareAt(a.axis, b.axis, preview.timeA, distance) : current
+  const samples = pair.map((r, i) => read(r, shown.times[i]))
   const times = pair.map((r, i) =>
     Math.min(r.item.lap.endT, r.item.lap.startT + 1000 * current.times[i]),
   )
-  const positions = pair.map((r, i) => r.path(times[i])?.at(times[i]))
+  const positions = pair.map((r, i) => {
+    const t = preview ? r.item.lap.startT + shown.times[i] * 1000 : times[i]
+    return r.path(t)?.at(t)
+  })
   const [retry, reset] = useState(0)
   const [revision, bump] = useState(0)
   useEffect(() => {
@@ -550,7 +575,7 @@ function Player({
       }}
       onDragOver={(e) => e.preventDefault()}
     >
-      <ModeHeader active="compare" context={<span>{layout.track.name}</span>} work={work} track={back}>
+      <ModeHeader active="compare" context={<span>{layout.track.name}{layout.track.source === 'model' ? ' · 自动标定' : ''}</span>} work={work} track={back}>
         <button title="设置" aria-label="设置" aria-controls="duel-appearance" aria-expanded={settings} onClick={() => configure(!settings)}>
           <Icon name="settings" />设置
         </button>
@@ -851,7 +876,7 @@ function Player({
                 />
               ) : (
                 <GpsReadings run={r} sample={samples[i]} rows={data.rows} index={i}
-                  meters={distance ? current.s : r.axis.distanceAt(current.times[i])} />
+                  meters={distance ? shown.s : r.axis.distanceAt(shown.times[i])} />
               )}
               <footer>
                 <strong style={{ color: colors[i] }}>
@@ -859,8 +884,8 @@ function Player({
                 </strong>
                 <span>横向 {signed(samples[i].gLat, 2)} g</span>
                 <span>
-                  {current.times[i] >= r.axis.duration ? '完赛 ' : ''}
-                  {clock(current.times[i])}
+                  {preview ? '预览 ' : current.times[i] >= r.axis.duration ? '完赛 ' : ''}
+                  {clock(shown.times[i])}
                 </span>
               </footer>
             </div>
@@ -950,121 +975,16 @@ function Player({
                 : clock(time) + ' / ' + clock(limit)}
             </div>
           </nav>
-          <Plot
-            pair={pair}
-            distance={distance}
-            fraction={fraction}
-            jump={jump}
-            limit={limit}
-            delta={current.delta}
-          />
+          <LapComparisonChart compact trackDistance unit="kph" analysis={plot.series} rows={plot.rows}
+            cursor={cursor} axis={axis} resolve={pointAt} onPreview={setPreview}
+            onSeek={p => { play(false); jump(distance ? p.distance / layout.length : p.timeA / limit) }}
+            onSection={row => {
+              // 图表放大只定位播放头，导出范围仍由分段分析决定。
+              play(false)
+              jump(distance ? row.s.start / layout.length : row.start / limit)
+            }} />
         </section>
       </main>
     </section>
-  )
-}
-
-function Plot({
-  pair,
-  distance,
-  fraction,
-  jump,
-  limit,
-  delta,
-}: {
-  pair: Run[]
-  distance: boolean
-  fraction: number
-  jump: (f: number) => void
-  limit: number
-  delta: number
-}) {
-  const max = distance ? pair[0].axis.length : limit
-  const graph = useMemo(() => {
-    const points = Array.from({ length: 601 }, (_, i) => {
-      const x = (max * i) / 600,
-        t = distance ? pair[0].axis.timeAt(x) : x
-      const { times, delta } = compareAt(
-        pair[0].axis,
-        pair[1].axis,
-        t,
-        distance,
-      )
-      return [...pair.map((r, j) => read(r, times[j]).speed), delta]
-    })
-    const speeds = points.flatMap((p) => p.slice(0, 2)),
-      low = Math.min(...speeds),
-      high = Math.max(...speeds)
-    const bound = Math.max(0.1, ...points.map((p) => Math.abs(p[2])))
-    return [0, 1, 2].map((j) =>
-      points
-        .map(
-          (p, i) =>
-            (i ? 'L' : 'M') +
-            i +
-            ' ' +
-            (j === 2
-              ? 91 - (p[j] * 25) / bound
-              : 54 - ((p[j] - low) * 49) / Math.max(high - low, 1)
-            ).toFixed(2),
-        )
-        .join(''),
-    )
-  }, [pair, distance, max])
-  function drag(e: React.PointerEvent<HTMLDivElement>) {
-    const r = e.currentTarget.getBoundingClientRect()
-    jump(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)))
-  }
-  return (
-    <div className="duel-plot">
-      <div>
-        <b>
-          速度 <small>km/h</small>
-        </b>
-        <b>
-          Δ B − A <small>{signed(delta)} s</small>
-        </b>
-      </div>
-      <div
-        onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture(e.pointerId)
-          drag(e)
-        }}
-        onPointerMove={(e) => {
-          if (e.currentTarget.hasPointerCapture(e.pointerId)) drag(e)
-        }}
-      >
-        <svg viewBox="0 0 600 120" preserveAspectRatio="none">
-          {Array.from({ length: 11 }, (_, i) => (
-            <path key={i} d={'M' + i * 60 + ' 0v120'} stroke="#ffffff10" />
-          ))}
-          <path
-            d="M0 60H600 M0 91H600"
-            stroke="#ffffff32"
-            strokeDasharray="3 4"
-          />
-          <path d={graph[2] + 'L600 91H0Z'} fill="#bb97ff20" />
-          {graph.map((d, i) => (
-            <path
-              key={i}
-              d={d}
-              fill="none"
-              stroke={colors[i] ?? '#c9a5ff'}
-              strokeWidth="1.7"
-              vectorEffect="non-scaling-stroke"
-            />
-          ))}
-        </svg>
-        <i style={{ left: fraction * 100 + '%' }} />
-        <footer>
-          {Array.from({ length: 11 }, (_, i) => (
-            <span key={i}>
-              {((max * i) / 10).toFixed(distance ? 0 : 1)}
-              {distance ? 'm' : 's'}
-            </span>
-          ))}
-        </footer>
-      </div>
-    </div>
   )
 }

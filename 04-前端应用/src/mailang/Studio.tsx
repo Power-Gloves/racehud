@@ -1,3 +1,7 @@
+import { autoLayout, closedLoop, knownLayout } from '../tracks/autoLayout'
+import { gpsPair } from '../tracks/gpsPair'
+import LapCompare from '../components/LapCompare'
+import TrackLoading from '../components/TrackLoading'
 import { pickerAccept } from '../components/pickerAccept'
 import { ModeHeader } from '../components/ModeHeader'
 import { usePageTransition } from '../components/PageTransition'
@@ -240,12 +244,34 @@ export default function Studio({
     return () => ctl.abort()
   }, [local])
   const src = demo ? '/__mailang/video' : url
-  const items = useMemo(
+  const baseItems = useMemo(
     () =>
       demo ??
       (!url && samples ? gpsOnly(samples, allowed, useTrackGate) : laps),
     [demo, url, samples, laps, allowed, useTrackGate],
   )
+  const request = useMemo(() => {
+    if (!samples || preferred || demo || !baseItems.some(i => i.lap.lapNum > 0)) return
+    if (knownLayout(baseItems, allowed)) return
+    return { samples, items: baseItems }
+  }, [samples, preferred, demo, baseItems, allowed])
+  const [result, resolve] = useState<{ request: NonNullable<typeof request>; layout?: Layout }>()
+  useEffect(() => {
+    if (!request) return
+    let current = true
+    void autoLayout(request.samples, request.items).then(layout => {
+      if (current) resolve({ request, layout })
+    })
+    return () => { current = false }
+  }, [request])
+  const matching = !!request && result?.request !== request
+  const model = request && result?.request === request ? result.layout : undefined
+  const items = useMemo(() => {
+    if (!model) return baseItems
+    // 模型没有固定计时线，沿用工作台的分圈，避免同一日志从两个入口打开时圈号不同。
+    const good = baseItems.filter(i => closedLoop(i) && identify(i.samples, [model]))
+    return good.length ? good : baseItems
+  }, [model, baseItems])
   const item =
     items.find((l) => l.lap.lapNum === selected) ??
     items.find((l) => l.lap.isBest) ??
@@ -255,7 +281,7 @@ export default function Studio({
       item
         ? identify(
             item.samples,
-            preferred && !item.lap.lapNum ? [preferred] : allowed,
+            model ? [model] : preferred && !item.lap.lapNum ? [preferred] : allowed,
             undefined,
             !!preferred && !item.lap.lapNum,
           )
@@ -264,7 +290,7 @@ export default function Studio({
           : local
             ? catalog[0]
             : preferred,
-    [item, samples, allowed, preferred, local],
+    [item, samples, allowed, preferred, local, model],
   )
   const picking = !local && !samples?.length && !preferred
   useEffect(() => {
@@ -280,7 +306,9 @@ export default function Studio({
       setReading(false)
     }
   }
-  const canCompare = !!(layout && item?.lap.lapNum)
+  const flat = useMemo(() => !matching && !layout && !src && !preferred && items.length >= 2
+    ? gpsPair(items) : undefined, [matching, layout, src, preferred, items])
+  const canCompare = !!(layout && item?.lap.lapNum) || !!flat
   const navigate = usePageTransition()
   const dual = !!compareFrom && canCompare
   function toWork() {
@@ -293,13 +321,14 @@ export default function Studio({
     navigate('track', () => setCompareFrom(null))
   }
   useEffect(() => {
-    if (compareFrom && !canCompare) {
+    if (compareFrom && !matching && !canCompare) {
       setCompareFrom(null)
-      setError('三维对比需要匹配赛道并至少有一个完整圈。')
+      setError('未能对齐完整圈，请检查定位连续性和过线位置。')
     }
-  }, [compareFrom, canCompare])
+  }, [compareFrom, canCompare, matching])
   const escapeAction = useRef(toWork)
   escapeAction.current = () => {
+    if (dual && flat) return
     if (library) open(false)
     else if (dual && compareFrom === 'work') toWork()
     else if (dual) toSingle()
@@ -508,6 +537,9 @@ export default function Studio({
       close={picking ? toWork : () => open(false)}
     />
   )
+  if (matching) return <TrackLoading label="正在匹配赛道轮廓" />
+  if (dual && flat && samples) return <LapCompare laps={flat.laps} initialLap={flat.anchor} samples={samples}
+    unit="kph" onClose={toWork} onTrack={toSingle} />
   if (picking)
     return (
       <section
@@ -571,10 +603,10 @@ export default function Studio({
               setPlaying(false)
               open(true)
             }}>
-            <span>{layout?.track.name ?? (preferred ? '所选赛道与 GPS 不匹配' : '未匹配赛道')}</span>
+            <span>{(layout?.track.name && layout.track.name + (layout.track.source === 'model' ? ' · 自动标定' : '')) ?? (preferred ? '所选赛道与 GPS 不匹配' : '未匹配赛道')}</span>
           </button>
         }
-        compareTitle={canCompare ? '三维双车对比' : '选择 GPS 日志进行对比'}
+        compareTitle={flat ? 'GPS 二维对比' : canCompare ? '三维双车对比' : '选择 GPS 日志进行对比'}
         compare={!canCompare ? onCompare : () => {
           video.current?.pause()
           setSettingsOpen(false)
@@ -723,7 +755,7 @@ export default function Studio({
                   <h2>{clock(item.lap.lapTime)}</h2>
                   <small>
                     {item.lap.lapNum
-                      ? (useTrackGate && layout
+                      ? (useTrackGate && layout && !model
                           ? '赛道计时线 · '
                           : '仅 GPS · ') +
                         items.length +

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { VideoSector } from '../tracks/videoSectors'
 import { compareTimeAt, type ComparableLap } from '../telemetry/lapCompare'
 import { analysisAt, type LapAnalysis } from '../telemetry/lapAnalysis'
 
@@ -6,6 +7,7 @@ import { analysisAt, type LapAnalysis } from '../telemetry/lapAnalysis'
 export function useComparePlayback(pair: readonly [ComparableLap, ComparableLap] | null, analysis: LapAnalysis | null) {
   const [elapsed, setElapsed] = useState(0)
   const [ready, setReady] = useState([false,false])
+  const [loop, setLoop] = useState<VideoSector | null>(null)
   const [playing, setPlaying] = useState(false)
   const [playError, setPlayError] = useState('')
   const [mode, setMode] = useState<'time' | 'position'>('position')
@@ -23,6 +25,7 @@ export function useComparePlayback(pair: readonly [ComparableLap, ComparableLap]
 
   useEffect(() => {
     setPlaying(false)
+    setLoop(null)
     elapsedRef.current = 0
     setElapsed(0)
     setPlayError('')
@@ -53,7 +56,16 @@ export function useComparePlayback(pair: readonly [ComparableLap, ComparableLap]
       if (t < lap.lap.lapTime) resume(index)
     })
     const tick = () => {
-      const next = Math.min(maxTime, (performance.now() - clockStartRef.current) / 1000)
+      const now = performance.now()
+      let next = Math.min(maxTime, (now - clockStartRef.current) / 1000)
+      if (loop && next >= loop.end) {
+        next = loop.start
+        clockStartRef.current = now - next * 1000
+        pair.forEach((lap, index) => {
+          const video = videos[index].current
+          if (video) video.currentTime = compareTimeAt(lap, timesAt(next)[index])
+        })
+      }
       elapsedRef.current = next
       setElapsed(next)
       const localTimes = timesAt(next)
@@ -80,13 +92,14 @@ export function useComparePlayback(pair: readonly [ComparableLap, ComparableLap]
       cancelAnimationFrame(frame)
       videos.forEach(ref => ref.current?.pause())
     }
-  }, [playing, pair, maxTime, positionMode, analysis])
+  }, [playing, pair, maxTime, positionMode, analysis, loop])
 
   function seek(t: number, selectedMode = mode) {
     const limit = pair ? selectedMode === 'position' && analysis?.points.length ? pair[0].lap.lapTime : Math.max(...pair.map(l => l.lap.lapTime)) : 0
     const next = Math.max(0, Math.min(limit, t))
     elapsedRef.current = next
     setElapsed(next)
+    if (loop && (next < loop.start || next >= loop.end)) setLoop(null)
     if (playing) clockStartRef.current = performance.now() - next * 1000
     if (pair) pair.forEach((lap, index) => {
       const video = videos[index].current
@@ -94,5 +107,5 @@ export function useComparePlayback(pair: readonly [ComparableLap, ComparableLap]
     })
   }
 
-  return { elapsed, ready, setReady, playing, setPlaying, playError, setPlayError, mode, setMode, videos, elapsedRef, positionMode, maxTime, cursor, times, timesAt, seek }
+  return { elapsed, ready, setReady, playing, setPlaying, playError, setPlayError, mode, setMode, videos, elapsedRef, positionMode, maxTime, cursor, times, timesAt, seek, loop, setLoop }
 }

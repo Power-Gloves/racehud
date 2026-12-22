@@ -136,63 +136,6 @@
   border-top: 1px solid #ffffff14;
   margin-top: 14px;
 }
-.duel-plot {
-  margin: 0 16px 10px;
-  min-height: 0;
-  flex: 1;
-  display: grid;
-  grid-template-columns: 100px 1fr;
-  padding: 7px 14px 23px;
-  background: #19191c;
-  border-radius: 10px;
-}
-.duel-plot > div {
-  position: relative;
-  touch-action: none;
-  cursor: crosshair;
-}
-.duel-plot b {
-  height: 50%;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  align-items: start;
-  justify-content: center;
-  font-size: 12px;
-}
-.duel-plot b + b small {
-  color: #ccabff;
-}
-.duel-plot svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-.duel-plot i {
-  position: absolute;
-  top: 0;
-  height: 100%;
-  border-left: 1px solid white;
-}
-.duel-plot i:before {
-  content: '';
-  position: absolute;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: white;
-  left: -4px;
-}
-.duel-plot footer {
-  position: absolute;
-  top: 100%;
-  width: 100%;
-  display: flex;
-  justify-content: space-between;
-  font-size: 10px;
-  color: #aaaab4;
-}
 .duel .ml-host {
   overflow: hidden;
 }
@@ -235,9 +178,6 @@
   .duel .duel-videos {
     grid-template-columns: 1fr;
     grid-template-rows: repeat(2, 255px);
-  }
-  .duel-plot footer span:nth-child(even) {
-    display: none;
   }
   .duel-gap {
     bottom: 42px;

@@ -189,10 +189,10 @@ export function lens(renderer: T.WebGLRenderer) {
 
 // 导出时在世界坐标中固定光源和阴影纹理，镜头移动时不会带着地面阴影游动。
 export function movieLighting(scene: T.Scene, scenery: T.Mesh[], span: number, maxSize: number,
-  surfaces: { grass: T.CanvasTexture; asphalt: T.CanvasTexture },
+  surfaces?: { grass: T.CanvasTexture; asphalt: T.CanvasTexture },
 ) {
   const maps = new Map<T.Texture, T.Texture>()
-  for (const source of [surfaces.grass, surfaces.asphalt]) {
+  if (surfaces) for (const source of [surfaces.grass, surfaces.asphalt]) {
     const map = surfaceMap(source, source === surfaces.asphalt)
     if (map !== source) maps.set(source, map)
   }
@@ -218,7 +218,7 @@ export function movieLighting(scene: T.Scene, scenery: T.Mesh[], span: number, m
     const { material, castShadow, receiveShadow } = mesh
     if (material instanceof T.MeshBasicMaterial && !material.transparent) {
       if (!mesh.geometry.hasAttribute('normal')) mesh.geometry.computeVertexNormals()
-      const pavement = material.map === surfaces.asphalt
+      const pavement = material.map === surfaces?.asphalt
       const map = material.map && (maps.get(material.map) ?? material.map)
       mesh.material = new T.MeshStandardMaterial({
         color: material.color, map, side: material.side,

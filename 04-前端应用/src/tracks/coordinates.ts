@@ -43,5 +43,5 @@ export interface Track {
   sections: readonly Section[]
   // 连续发卡弯优先按几何距离测侧向偏差，保留跳段与逆向检查。
   preferNearestEdge?: boolean
-  source: 'aerial' | 'survey'
+  source: 'aerial' | 'survey' | 'model'
 }

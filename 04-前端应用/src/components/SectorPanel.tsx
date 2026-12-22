@@ -7,9 +7,12 @@ type Props = {
   source: string
   unit: 'kph' | 'mph'
   jump: (time: number) => void
+  loop: VideoSector | null
+  toggleLoop: (row: VideoSector) => void
+  disabled: boolean
 }
 
-export function SectorPanel({ rows, active, source, unit, jump }: Props) {
+export function SectorPanel({ rows, active, source, unit, jump, loop, toggleLoop, disabled }: Props) {
   const [sorted, setSorted] = useState(false)
   const list = useRef<HTMLDivElement>(null)
   const ordered = useMemo(() => sorted
@@ -48,8 +51,17 @@ export function SectorPanel({ rows, active, source, unit, jump }: Props) {
         </button>
       })}
     </div>
+    <div className="sector-detail">
+      <strong>{active.s.name} {active.s.direction}</strong>
+      <span style={{color: Math.abs(active.delta) < .0005 ? '#bec1ca' : active.delta > 0 ? '#ff7878' : '#52dfae'}}>
+        {Math.abs(active.delta) < .0005 ? '用时相同' : 'B ' + (active.delta > 0 ? '慢 ' : '快 ') + Math.abs(active.delta).toFixed(3) + ' s'}
+      </span>
+      <button disabled={disabled} aria-pressed={!!loop} onClick={() => toggleLoop(active)}>
+        {loop ? '退出 ' + loop.s.name + ' 循环' : '循环播放'}
+      </button>
+    </div>
     <div className="sector-speed">
-      <strong>{active.s.name} · {unit === 'mph' ? 'mph' : 'km/h'}</strong>
+      <strong>{unit === 'mph' ? 'mph' : 'km/h'}<b className="compare-a">A</b><b className="compare-b">B</b></strong>
       {([['entry', '入弯'], ['min', '最低'], ['exit', '出弯']] as const).map(([key, title]) =>
         <span key={key}>{active.s.direction === '直道' ? ({entry: '段首', min: '最低', exit: '段尾'})[key] : title}
           <b className="compare-a">{speed(active.a[key])}</b>

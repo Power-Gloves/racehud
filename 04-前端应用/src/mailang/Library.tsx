@@ -6,6 +6,7 @@ import { readScene, type SceneEntry, persist } from '../tracks/library'
 import type { Layout } from '../tracks/sessions'
 import { MiniMap } from './Instruments'
 import { isChiyuan } from '../tracks/chiyuan'
+import { VenuePreview, venues } from './VenuePreview'
 import './library.css'
 export function Library({
   picking,
@@ -39,6 +40,7 @@ export function Library({
       ),
     [layouts],
   )
+  const [preview, setPreview] = useState<typeof venues[number]>()
   const [msg, info] = useState('')
   function save(entries: SceneEntry[], selection?: Layout) {
     try {
@@ -191,7 +193,22 @@ export function Library({
               </div>
             )
           })}
+          {venues.map(venue => (
+            <div className="track-row" key={'preview-' + venue.id}>
+              <button className="track-choice" aria-label={venue.name} disabled={reading}
+                aria-haspopup="dialog" onClick={() => setPreview(venue)}>
+                <span className="track-art"><MiniMap track={venue} /></span>
+                <span>
+                  <span className="track-origin">MyCarting · 三维模型</span>
+                  <strong>{venue.name}</strong>
+                  <small>约 {venue.length} m · {active?.track.source === 'model' && active.track.id === venue.id ? '本次已匹配' : 'GPS 自动匹配'}</small>
+                </span>
+                <span className="track-enter">预览 ›</span>
+              </button>
+            </div>
+          ))}
         </div>
+        {preview && <VenuePreview venue={preview} close={() => setPreview(undefined)} />}
         {msg && <output>{msg}</output>}
       </section>
     </div>

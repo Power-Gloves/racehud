@@ -31,7 +31,7 @@ import { usePairing } from './hooks/usePairing'
 import { createStartLightsCue } from './themes/startLights'
 import { getComparableLaps } from './telemetry/lapCompare'
 
-const VERSION = 'v3.1.1'
+const VERSION = 'v3.1.2'
 
 export default function App() {
   const navigate = usePageTransition()
