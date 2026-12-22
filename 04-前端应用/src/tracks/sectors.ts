@@ -1,3 +1,4 @@
+import { dreamSectors } from './wenzhou'
 import type { Layout, Run } from './sessions'
 import { interpolateSampleAt } from '../telemetry/laps'
 
@@ -23,12 +24,14 @@ export function sectors(layout: Layout, origin: number) {
     sum += Math.hypot(b.x - a.x, b.y - a.y)
     return { a, b, s, end: sum }
   })
-  return splitCourse(length, (meters) => {
+  const project = (meters: number) => {
     const s = (((origin + meters) % length) + length) % length
     const e = edges.find((x) => x.end > s) ?? edges[0]
     const k = (s - e.s) / (e.end - e.s)
     return { x: e.a.x + (e.b.x - e.a.x) * k, y: e.a.y + (e.b.y - e.a.y) * k }
-  })
+  }
+  if (layout.track.id === 'wenzhou') return dreamSectors(length, origin, project)
+  return splitCourse(length, project)
 }
 
 export function splitCourse(length: number, project: (meters: number) => { x: number; y: number }) {

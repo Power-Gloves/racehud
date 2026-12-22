@@ -1,3 +1,5 @@
+import { wenzhou } from '../tracks/wenzhou'
+import { dressWenzhou, kerbWidth } from './wenzhou'
 import { maliKerb, supermali } from '../tracks/supermali'
 import { dressSupermali } from './supermali'
 import { extent } from '../tracks/library'
@@ -13,6 +15,7 @@ export const point = (x: number, z: number, h = 0) =>
 export function buildCircuit(scene: T.Scene, anisotropy: number, track: Track) {
   const { width, depth } = extent(track)
   const builtIn = track.id === 'mailang'
+  const dream = track === wenzhou
   const mali = track === supermali
   const kite = isChiyuan(track)
   const road = track.sections
@@ -39,7 +42,7 @@ export function buildCircuit(scene: T.Scene, anisotropy: number, track: Track) {
     return tex
   }
   const grass = paint(512, 512, (c) => {
-    c.fillStyle = kite ? '#838343' : mali ? '#55743d' : '#387256'
+    c.fillStyle = kite ? '#838343' : mali || dream ? '#55743d' : '#387256'
     c.fillRect(0, 0, 512, 512)
     c.fillStyle = kite ? '#efc66915' : '#abdc8020'
     c.fillRect(0, 0, 256, 512)
@@ -189,16 +192,17 @@ export function buildCircuit(scene: T.Scene, anisotropy: number, track: Track) {
       continue
     }
     strip(side * 4.54, side * 4.71, 0.076, 0.076, solid(0xf1f3ee))
-    if (!kite) strip(side * 4.85, side * 5.58, 0.062, 0.026, solid(0x849591))
+    if (!kite && !dream) strip(side * 4.85, side * 5.58, 0.062, 0.026, solid(0x849591))
   }
   const height = buildKerbs(
     scene,
     count,
     bend,
     offset,
-    mali ? maliKerb : kite ? shoulders(track) : undefined,
-    mali ? 0xcd3936 : undefined,
-    mali ? 0.72 : undefined,
+    dream ? kerbWidth : mali ? maliKerb : kite ? shoulders(track) : undefined,
+    dream ? 0x236dd0 : mali ? 0xcd3936 : undefined,
+    dream ? 1.4 : mali ? 0.72 : undefined,
+    dream ? 0xffdc42 : undefined,
   )
   if (kite) {
     dressChiyuan(scene, track)
@@ -321,7 +325,8 @@ export function buildCircuit(scene: T.Scene, anisotropy: number, track: Track) {
     scene.add(grid)
   }
   if (mali) dressSupermali(scene, road, dirs, length)
-  if (!builtIn && !kite && !mali) {
+  if (dream) dressWenzhou(scene)
+  if (!builtIn && !kite && !mali && !dream) {
     const a = road[0],
       dir = dirs[0]
     const stripe = new T.Mesh(
@@ -346,6 +351,7 @@ export function buildCircuit(scene: T.Scene, anisotropy: number, track: Track) {
       r = 1.5 + rand() * 1.9
     if (!builtIn) {
       const gap = Math.min(width / 2 - Math.abs(x), depth / 2 - Math.abs(z))
+      if (dream && z > 32) continue
       if (mali && (x > 66 || z > 68)) continue
       if (gap > 17 || Math.abs(gap - 7) < r) continue
     } else if (

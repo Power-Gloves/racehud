@@ -12,6 +12,7 @@ export function readScene(json: string) {
     typeof s.id !== 'string' ||
     !/^[a-z0-9_-]{1,48}$/.test(s.id) ||
     s.id === 'mailang' ||
+    s.id === 'wenzhou' ||
     s.id === 'supermali' ||
     /^chiyuan-0[1-4]$/.test(s.id) ||
     typeof s.name !== 'string' ||

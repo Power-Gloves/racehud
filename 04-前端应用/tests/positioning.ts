@@ -1,4 +1,5 @@
 import { overviewBounds, overviewPose } from '../src/mailang/overview'
+import { kerbWidth } from '../src/mailang/wenzhou'
 import assert from 'node:assert/strict'
 import type { Sample } from '../src/types'
 import { localFrame, type Track } from '../src/tracks/coordinates'
@@ -891,4 +892,55 @@ test('共享模型路径闭合、资源有效且不直接注册为固定标定',
     }
     assert(Math.abs(total - length) < 4, id)
   }
+})
+
+test('温州梦工厂主线从棋盘线向左闭合，投影保持米制距离', () => {
+  const layout = catalog.find(l => l.track.id === 'wenzhou')!
+  const { sections, frame } = layout.track
+  for (const origin of [0, 7, -8, 230]) {
+    const parts = sectors(layout, origin)
+    assert.equal(new Set(parts.filter(s => s.name.startsWith('T')).map(s => s.name)).size, 16)
+    assert(Math.abs(parts.reduce((sum,s) => sum + s.end - s.start, 0) - layout.length) < 1e-6)
+    assert(parts.every((s,i) => !i || Math.abs(parts[i-1].end - s.start) < 1e-6))
+  }
+  assert(layout.length > 790 && layout.length < 805)
+  assert(sections[1].x < sections[0].x)
+  const p = frame.project(frame.origin)
+  const fix = { ...frame.origin, lng: frame.origin.lng + 0.0001 }
+  const q = frame.project(fix)
+  assert(Math.abs(Math.hypot(q.x - p.x, q.y - p.y) - localFrame(frame.origin).project(fix).x) < 1e-6)
+  for (const [i, a] of sections.entries()) {
+    const b = sections[(i + 1) % sections.length]
+    assert(a.left > 3 && a.right > 3)
+    assert(Math.abs(Math.hypot(a.x - b.x, a.y - b.y) - layout.length / sections.length) < 0.03)
+  }
+})
+
+test('温州紧弯沥青和路肩外沿不折返，T12 与 T13 之间保留草带', () => {
+  const road = catalog.find(l => l.track.id === 'wenzhou')!.track.sections
+  const n = road.length
+  const dirs = road.map((_, i) => {
+    const a = road[(i + n - 1) % n], b = road[(i + 1) % n]
+    const len = Math.hypot(b.x - a.x, b.y - a.y)
+    return { x: (b.x - a.x) / len, y: (b.y - a.y) / len }
+  })
+  for (const side of [-1, 1]) {
+    for (const kerb of [false, true]) {
+      const edge = road.map((p, i) => {
+        // buildKerbs 的板内沿与路面搭接 6 cm。
+        const extra = kerb ? Math.max(0, kerbWidth(i, side) - 0.06) : 0
+        const d = side * ((side > 0 ? p.left : p.right) + extra)
+        return { x: p.x + dirs[i].y * d, y: p.y - dirs[i].x * d }
+      })
+      edge.forEach((a, i) => {
+        const j = (i + 1) % n, b = edge[j]
+        for (const t of [dirs[i], dirs[j]])
+          assert((b.x - a.x) * t.x + (b.y - a.y) * t.y > 0, `断面 ${i} 侧 ${side}`)
+      })
+    }
+  }
+  assert.equal(kerbWidth(1349, -1), 0)
+  assert(kerbWidth(1188, -1) > 1)
+  assert(kerbWidth(1400, -1) > 1.8)
+  assert(kerbWidth(1461, 1) > 1.8)
 })

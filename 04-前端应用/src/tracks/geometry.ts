@@ -5,12 +5,13 @@ import type { Section } from './coordinates'
 export function smoothSections(
   road: readonly Section[],
   count: number,
+  arcLengthDivisions = 4096,
 ): Section[] {
   const curve = new T.CatmullRomCurve3(
     road.map(({ x, y }) => new T.Vector3(x, 0, y)),
     true,
   )
-  curve.arcLengthDivisions = 4096
+  curve.arcLengthDivisions = arcLengthDivisions
 
   const dots = curve.getSpacedPoints(count)
   dots.pop()

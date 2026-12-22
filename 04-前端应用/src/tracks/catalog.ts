@@ -1,3 +1,4 @@
+import { wenzhou } from './wenzhou'
 import { supermali } from './supermali'
 import { smoothSections } from './geometry'
 import type { Sample } from '../types'
@@ -49,6 +50,7 @@ export const catalog = [
   compileTrack(mailang),
   ...chiyuan.map(indexedOnDemand),
   indexedOnDemand(supermali),
+  indexedOnDemand(wenzhou),
 ]
 export const defaultDevice: Device = { vehicleId: 'primary', deviceId: 'gps' }
 export function identify(

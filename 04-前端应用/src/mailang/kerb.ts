@@ -12,6 +12,7 @@ export function buildKerbs(
   },
   paintColor = 0x128bdd,
   blockLength?: number,
+  alternateColor = 0xf2f2e8,
 ) {
   const pos: number[] = [],
     colors: number[] = []
@@ -49,7 +50,7 @@ export function buildKerbs(
       // 赤鸢直道宽板的外侧有横槽，弯心窄板平滑隆起。与车轮共用三角面。
       const ochre = new T.Color(0xba873d),
         paint = new T.Color(paintColor),
-        white = new T.Color(0xf2f2e8)
+        white = new T.Color(alternateColor)
       const row = (i: number, t: number, w: number, rib: number) => {
         const next = widths[(i + 1) % count]
         const inset = profile.inset?.(w ? i : i + 1, side) ?? 0
