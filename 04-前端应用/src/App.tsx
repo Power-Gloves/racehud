@@ -3,6 +3,9 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useFilmstrip } from './components/filmstrip'
 import { isGpsPair, selectMedia } from './telemetry/media'
 import { lapSeekTime } from './telemetry/time'
+import { nearestCrossing, previewGate } from './telemetry/prepare'
+import { interpolateSampleAt } from './telemetry/laps'
+import type { GateEdit } from './components/GatePicker'
 import type { VideoFile, Sample } from './types'
 import { Icon } from './mailang/Instruments'
 import { StageActivity } from './components/StageActivity'
@@ -17,7 +20,7 @@ import ChangelogModal from './components/ChangelogModal'
 const GpsCompare = lazy(() => import('./mailang/GpsCompare'))
 const Studio = lazy(() => import('./mailang/Studio'))
 const LapCompare = lazy(() => import('./components/LapCompare'))
-import { createSession } from './telemetry/session'
+import { createSession, hasFinish } from './telemetry/session'
 import { exportPlan } from './export/plan'
 import { downloadFile } from './export/download'
 import { videoVbo } from './export/vbo'
@@ -31,7 +34,7 @@ import { usePairing } from './hooks/usePairing'
 import { createStartLightsCue } from './themes/startLights'
 import { getComparableLaps } from './telemetry/lapCompare'
 
-const VERSION = 'v3.1.3'
+const VERSION = 'v3.1.4'
 
 export default function App() {
   const navigate = usePageTransition()
@@ -41,6 +44,7 @@ export default function App() {
   const [videoMeta, setVideoMeta] = useState<{ duration: number; width: number; height: number } | null>(null)
   const [videoCurrentTime, setVideoCurrentTime] = useState(0)
   const videoRef = useRef<HTMLVideoElement>(null)
+  const [gateEdit, setGateEdit] = useState<GateEdit | null>(null)
 
   const { videoOffsetMs, setVideoOffsetMs, dataOffsetMs, setDataOffsetMs, playheadT, setPlayheadT,
     locked, setLocked, syncing, setSyncing, syncMsg, setSyncMsg, syncGeneration, syncAbortRef, resetPair } = usePairing()
@@ -302,12 +306,23 @@ export default function App() {
   }, [data, playheadT, dataOffsetMs])
 
   const session = useMemo(() => data && createSession(data), [data])
-  const state = useMemo(() => session?.at(gpsTimeAtPlayhead), [session, gpsTimeAtPlayhead])
+  const preview = gateEdit?.preview
+  const state = useMemo(() => {
+    if (!preview || !data) return session?.at(gpsTimeAtPlayhead)
+    const t = gpsTimeAtPlayhead
+    const currentLap = preview.laps.find(l => l.startT <= t && t < l.endT) ?? null
+    const sample = t >= data.meta.startTime && t <= data.meta.endTime ? interpolateSampleAt(data.samples, t) : null
+    const current = sample && { ...sample, lapNum: currentLap?.lapNum, bestCompare: undefined,
+      lapTimeInLap: currentLap ? t - currentLap.startT : undefined }
+    return { current, currentLap, bestLap: preview.laps.find(l => l.isBest) ?? null, deltaSource: '',
+      laps: preview.laps.map(l => l === currentLap ? { ...l, isCurrent: true } : l) }
+  }, [session, gpsTimeAtPlayhead, preview, data])
   const baseLaps = session?.laps ?? []
+  const completeLaps = useMemo(() => baseLaps.filter(l => hasFinish(baseLaps, l, data!.samples[0].t)), [baseLaps, data])
   const laps = state?.laps ?? []
   const currentSample = state?.current ?? null
   const currentLap = state?.currentLap ?? null
-  const bestLap = session?.bestLap ?? null
+  const bestLap = state?.bestLap ?? null
   const { plan, rangeError } = useMemo(() => {
     if (!videoMeta || !data || !session) return {}
     try {
@@ -345,15 +360,16 @@ export default function App() {
       meta: data.meta,
       playheadT: gpsTimeAtPlayhead,
       laps, bestLap, currentLap,
-      finishLine: finishLine ?? undefined,
+      finishLine: preview?.finishLine ?? finishLine ?? undefined,
       unit: settings.unit,
-      startLights,
+      startLights: preview ? undefined : startLights,
     }
-  }, [data, currentSample, gpsTimeAtPlayhead, laps, bestLap, currentLap, finishLine, settings.unit, startLights])
+  }, [data, currentSample, gpsTimeAtPlayhead, laps, bestLap, currentLap, finishLine, settings.unit, startLights, preview])
 
   // 一次选择作为一个事务处理，旧视频的异步结果不能覆盖后选的日志。
   async function updateMedia(nextVideo: File | null, nextLog: File | null) {
     if (exporting) return
+    setGateEdit(null)
     const request = ++mediaGeneration.current
     const changed = nextVideo !== (video?.file ?? null)
     const keepLog = nextLog && nextLog === log ? data : null
@@ -435,6 +451,49 @@ export default function App() {
     setSettings(prev => prev.exportMode === 'lap' ? { ...prev, selectedLap: undefined } : prev)
   }
 
+  function openGate() {
+    if (!gateSource || busy) return
+    videoRef.current?.pause()
+    setSyncMsg(null)
+    setGateEdit({ pos: autoLapPos, file: fileLine, originalTime: playheadT,
+      preview: previewGate(gateSource.raw, autoLapPos, fileLine, gateSource.prepared) })
+  }
+
+  function moveGate(pos: number | null, file: boolean, keepFrame = false) {
+    if (!gateSource || !gateEdit) return
+    videoRef.current?.pause()
+    const { raw, prepared } = gateSource
+    const next = previewGate(raw, pos, file, pos === autoLapPos && file === fileLine ? prepared : undefined)
+    const start = raw.meta.startTime + videoOffsetMs - dataOffsetMs
+    const target = nearestCrossing(next.times, gpsTimeAtPlayhead,
+      videoMeta ? start : raw.meta.startTime, videoMeta ? start + videoMeta.duration * 1000 : raw.meta.endTime)
+    if (!keepFrame && target != null) {
+      onPlayheadChange(lapSeekTime(target, raw.meta.startTime, dataOffsetMs, !!video))
+    }
+    setGateEdit({ pos, file, preview: next, originalTime: gateEdit.originalTime,
+      unavailable: !keepFrame && target == null && next.times.length > 0 })
+  }
+
+  function closeGate(apply: boolean) {
+    if (!gateEdit) return
+    if (apply) changeGate(gateEdit.pos, gateEdit.file)
+    else {
+      videoRef.current?.pause()
+      onPlayheadChange(gateEdit.originalTime)
+    }
+    setGateEdit(null)
+    requestAnimationFrame(() => workspace.current?.querySelector<HTMLButtonElement>('.gate-entry')?.focus({ preventScroll: true }))
+  }
+
+  useEffect(() => {
+    if (!gateEdit || showChangelog || studio || showLapCompare || compareFiles) return
+    function escape(e: KeyboardEvent) {
+      if (e.key === 'Escape' && !document.fullscreenElement && !e.defaultPrevented) closeGate(false)
+    }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [gateEdit, showChangelog, studio, showLapCompare, compareFiles])
+
   // 拖拽文件到页面任意位置
   function handleDrop(e: React.DragEvent) {
     e.preventDefault()
@@ -456,9 +515,9 @@ export default function App() {
           <ModeHeader
             active="work"
             context={<button title="查看更新说明" className="version" onClick={() => setShowChangelog(true)}>{VERSION}</button>}
-            track={busy ? undefined : () => openStudio()}
+            track={busy || gateEdit ? undefined : () => openStudio()}
             trackTitle={data ? '赛道复盘' : '打开赛道库'}
-            compare={busy ? undefined : () => {
+            compare={busy || gateEdit ? undefined : () => {
               if (gpsCompare) return openStudio(true)
               if (!videoCompare) return openGpsCompare()
               videoRef.current?.pause()
@@ -478,7 +537,7 @@ export default function App() {
                   exportVbo={video && !log && data && !loading ? exportVbo : undefined}
                   loading={loading}
                   error={error}
-                  info={strip.info} meta={videoMeta} laps={baseLaps}
+                  info={strip.info} meta={videoMeta} laps={preview?.laps ?? completeLaps}
                   picker={picker}
                   onFiles={importFiles}
                   removeVideo={() => void updateMedia(null, log)}
@@ -501,7 +560,7 @@ export default function App() {
                   onTimeUpdate={setVideoCurrentTime}
                   hasData={!!data}
                   onPick={() => picker.current?.click()}
-                  onReplay={loading || syncing ? undefined : () => openStudio()}
+                  onReplay={loading || syncing || gateEdit ? undefined : () => openStudio()}
                   hudOverlay={hudFrame ? <HudCanvas theme={theme} frame={hudFrame} designWidth={HUD_W} designHeight={HUD_H} /> : null}
                 />
               </div>
@@ -514,7 +573,7 @@ export default function App() {
                   rangeLabel={rangeError ?? (plan ? (plan.partial ? '片段 · ' : '') + plan.startSec.toFixed(2) + ' – ' + plan.endSec.toFixed(2) + ' 秒' : undefined)}
                   gate={gateSource && {
                     source: gateSource, time: gpsTimeAtPlayhead,
-                    pause: () => videoRef.current?.pause(), apply: changeGate,
+                    disabled: busy, edit: gateEdit, open: openGate, update: moveGate, close: closeGate,
                   }}
                   settings={settings}
                   onChange={setSettings}
@@ -534,6 +593,8 @@ export default function App() {
             {/* 时间轴与圈选择 */}
             {data && <div className="work-timeline" aria-disabled={exporting}>
                 <Timeline
+                  key={mediaGeneration.current}
+                  onPause={() => videoRef.current?.pause()}
                   relativeTime={data.meta.relativeTime}
                   dataStartT={data.meta.startTime}
                   dataEndT={data.meta.endTime}
@@ -548,14 +609,16 @@ export default function App() {
                   currentSample={currentSample}
                   strip={strip}
                   videoName={video?.name}
-                  locked={locked || syncing || exporting || loading}
+                  locked={locked || syncing || exporting || loading || !!gateEdit}
+                  editingGate={!!gateEdit}
                   onToggleLock={() => { if (!syncing && !exporting && !loading) setLocked(v => !v) }}
-                  laps={baseLaps}
-                  onAutoSync={log && video && !exporting
+                  laps={preview?.laps ?? baseLaps}
+                  onAutoSync={log && video && !exporting && !gateEdit
                     ? () => syncPair(video.file, data.samples, dataOffsetMs) : undefined}
-                  outputRange={plan}
+                  outputRange={gateEdit ? undefined : plan}
                   syncing={syncing || loading}
                   onJumpToLap={(lap) => {
+                    if (gateEdit) videoRef.current?.pause()
                     if (lap) {
                       onPlayheadChange(lapSeekTime(lap.startT, data.meta.startTime, dataOffsetMs, !!video))
                     } else {

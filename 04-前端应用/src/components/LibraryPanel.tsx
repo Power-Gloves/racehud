@@ -1,7 +1,7 @@
 import { pickerAccept } from './pickerAccept'
 import type { Filmstrip } from './filmstrip'
 import type { LapInfo } from '../types'
-import { hasFinish, lapClock } from '../telemetry/session'
+import { lapClock } from '../telemetry/session'
 import { measureLapDistance } from '../telemetry/lapDistance'
 import { memo, type RefObject } from 'react'
 import type { ParsedVbo, VideoFile } from '../types'
@@ -336,14 +336,13 @@ const Summary = memo(function Summary({
   data: ParsedVbo
   laps: LapInfo[]
 }) {
-  const complete = laps.filter((l) => hasFinish(laps, l, data.samples[0]?.t))
-  const best = complete.find((l) => l.isBest)
+  const best = laps.find((l) => l.isBest)
   if (!best) return null
   const distance = measureLapDistance(data.samples, best.startT, best.endT)
   return (
     <section className="session-summary">
       <div>
-        最快圈 · 第 {best.lapNum} 圈 <span>共 {complete.length} 圈</span>
+        最快圈 · 第 {best.lapNum} 圈 <span>共 {laps.length} 圈</span>
       </div>
       <strong>{lapClock(best.lapTime, 3)}</strong>
       {distance && (

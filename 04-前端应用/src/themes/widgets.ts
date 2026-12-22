@@ -452,11 +452,11 @@ function drawLapRow(
   }
 }
 
-/** G 球：圆心代表静止，点位置代表惯性方向；外圈"环形进度"表示当前合 G 占数据集最大 G 的比例 */
+/** G 球显示惯性方向，外圈表示合 G 占量程的比例。 */
 export function drawGForceBall(
   ctx: CanvasRenderingContext2D,
   box: Box,
-  frame: HudFrame,
+  { gLat, gLong, maxG }: { gLat: number; gLong: number; maxG: number },
   skin: WidgetSkin,
 ) {
   drawCard(ctx, box, skin)
@@ -464,16 +464,6 @@ export function drawGForceBall(
   const cy = box.y + box.h * 0.55
   const r = Math.min(box.w, box.h * 0.85) * 0.36
 
-  // 整段最大合 G（自适应满量程）
-  let maxG = 0
-  for (const s of frame.samples) {
-    const g = Math.hypot(s.gLat ?? 0, s.gLong ?? 0)
-    if (g > maxG) maxG = g
-  }
-  if (maxG < 0.5) maxG = 1.0
-
-  const gLat = frame.current?.gLat ?? 0
-  const gLong = frame.current?.gLong ?? 0
   const curG = Math.hypot(gLat, gLong)
   const ratio = Math.max(0, Math.min(1, curG / maxG))
 

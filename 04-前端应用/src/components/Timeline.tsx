@@ -5,8 +5,11 @@ import { measureLapDistance } from '../telemetry/lapDistance'
 
 import type { Filmstrip } from './filmstrip'
 import { interpolateSampleAt } from '../telemetry/laps'
+import { SyncMarker } from './SyncMarker'
 
 interface Props {
+  onPause: () => void
+  editingGate?: boolean
   relativeTime?: boolean
   strip: Filmstrip
   outputRange?: { startSec: number; endSec: number }
@@ -84,6 +87,7 @@ const VIEW_SPAN_MAX = 15 * 60 * 1000     // 15 分钟（最大缩小）
 const VIEW_SPAN_DEFAULT = 30 * 1000      // 30 秒
 
 export default function Timeline({
+  onPause,
   dataStartT, dataEndT, samples, outputRange, relativeTime,
   dataOffsetMs, onDataOffsetChange,
   videoOffsetMs, onVideoOffsetChange,
@@ -91,7 +95,7 @@ export default function Timeline({
   playheadT, onPlayheadChange,
   currentSample, videoName, strip,
   locked, onToggleLock,
-  laps, onJumpToLap,
+  laps, onJumpToLap, editingGate = false,
   onAutoSync, syncing,
   exportRangeSelection,
   onExportRangeChange,
@@ -101,6 +105,21 @@ export default function Timeline({
   const [viewSpan, setViewSpan] = useState(VIEW_SPAN_DEFAULT)
 
   const dataDuration = dataEndT - dataStartT
+  // 记住各自素材内的时间，拖动轨道或缩放时不改打点位置。
+  const [gpsMark, setGpsMark] = useState<number | null>(null)
+  const [videoMark, setVideoMark] = useState<number | null>(null)
+  const manual = !locked && videoDuration > 0
+  const gpsAt = gpsMark == null ? null : dataOffsetMs + gpsMark
+  const videoAt = videoMark == null ? null : videoOffsetMs + videoMark
+  const gap = gpsAt == null || videoAt == null ? null : videoAt - gpsAt
+  const aligned = gap != null && Math.abs(gap) < 0.5
+
+  function alignMarks() {
+    if (videoAt == null || gpsMark == null) return
+    onPause()
+    onDataOffsetChange(videoAt - gpsMark)
+    onPlayheadChange(videoAt)
+  }
 
   // 边界：playhead 不能拖到所有内容之外
   const fullStart = Math.min(dataOffsetMs, videoOffsetMs)
@@ -127,6 +146,7 @@ export default function Timeline({
   function startDrag(e: React.MouseEvent, target: DragTarget) {
     e.preventDefault()
     e.stopPropagation()
+    if (manual) onPause()
     setDrag({
       target,
       startX: e.clientX,
@@ -216,8 +236,8 @@ export default function Timeline({
   const currentDistance = currentLap ? measureLapDistance(samples, currentLap.startT, currentLap.endT, gpsT) : null
   const lapDistances = useMemo(() => new Map(laps.map((lap) => [lap.lapNum, {
     meters: measureLapDistance(samples, lap.startT, lap.endT)?.meters,
-    complete: hasFinish(laps, lap, samples[0]?.t),
-  }])), [laps, samples])
+    complete: editingGate || hasFinish(laps, lap, samples[0]?.t),
+  }])), [laps, samples, editingGate])
   // Anchor thumbnails to media time, not to the moving playhead.
   const step = viewSpan / 1000 / Math.max(1,Math.min(28,Math.floor(containerW/84)))
   const startCell = Math.max(0,Math.floor((visibleStart-videoOffsetMs)/1000/step))
@@ -243,11 +263,11 @@ export default function Timeline({
   return (
     <div className="bg-[#1A1A1A] rounded-lg overflow-hidden border border-[#303030] h-full flex flex-col">
       {/* 顶部读数栏 */}
-      <div className="flex items-center justify-between px-3 py-2 bg-[#222] border-b border-[#303030]">
+      <div className="flex items-center justify-between px-3 py-2 bg-[#222] border-b border-[#303030]" data-manual={manual}>
         <div className="flex items-center gap-4 text-xs">
           <span className="text-slate-400">视频轨偏移</span>
           <span className="font-mono text-blue-300" title="视频条相对 GPS 条的偏移（解锁时拖动可调）">
-            {offsetSec >= 0 ? '+' : ''}{offsetSec.toFixed(2)} s
+            {offsetSec >= 0 ? '+' : ''}{offsetSec.toFixed(manual ? 3 : 2)} s
           </span>
           <span className="text-slate-400 ml-4">当前</span>
           {currentDistance && (
@@ -269,6 +289,12 @@ export default function Timeline({
           )}
         </div>
         <div className="flex items-center gap-2 text-xs">
+          {manual && gap != null && <>
+            <span className="sync-gap" data-aligned={aligned}>
+              {aligned ? '✓ 已对齐' : '相差 ' + (Math.abs(gap) / 1000).toFixed(3) + ' s'}
+            </span>
+            {!aligned && <button type="button" onClick={alignMarks} title="移动 GPS 轨道，跳到两个关键帧重合的位置">对齐两点</button>}
+          </>}
           {onAutoSync && (
             <button
               onClick={onAutoSync}
@@ -281,14 +307,15 @@ export default function Timeline({
           )}
           <button
             onClick={onToggleLock}
+            disabled={editingGate}
             className={`px-2.5 py-1 rounded flex items-center gap-1.5 transition ${
               locked
                 ? 'bg-slate-700 text-slate-200 hover:bg-slate-600'
                 : 'bg-orange-500 text-white hover:bg-orange-400'
             }`}
-            title={locked ? '已锁定 — 点击解锁以单独调整对齐' : '调整对齐中 — 调好后点击锁定'}
+            title={locked ? '点击解锁，可分别给 GPS 和视频打点或拖动轨道' : '锁定当前偏移，隐藏关键帧'}
           >
-            {locked ? <><LockIcon /> 已锁定</> : <><UnlockIcon /> 调整对齐</>}
+            {locked ? <><LockIcon /> 已锁定</> : <><UnlockIcon /> {manual ? '完成对齐' : '调整对齐'}</>}
           </button>
           <button
             onClick={() => setViewSpan(VIEW_SPAN_DEFAULT)}
@@ -313,6 +340,7 @@ export default function Timeline({
             <div
               aria-label="时间标尺" className="absolute top-0 left-0 right-0 h-7 bg-[#181818] cursor-ew-resize"
               onMouseDown={(e) => {
+                if (manual) onPause()
                 // 点标尺直接跳到该时间
                 const rect = e.currentTarget.getBoundingClientRect()
                 const x = e.clientX - rect.left
@@ -346,7 +374,7 @@ export default function Timeline({
             {/* 数据轨道 */}
             <Track
               y={36}
-              label="GPS"
+              label={manual ? '' : 'GPS'}
               left={dataLeft}
               right={dataRight}
               color="bg-emerald-500/10"
@@ -368,7 +396,7 @@ export default function Timeline({
               <>
                 <Track
                   y={88}
-                  label={videoName ? `视频 · ${truncate(videoName, 30)}` : '视频'}
+                  label={manual ? '' : videoName ? `视频 · ${truncate(videoName, 30)}` : '视频'}
                   left={videoLeft}
                   right={videoRight}
                   color={locked ? 'bg-blue-400/15' : 'bg-blue-400/30'}
@@ -388,11 +416,21 @@ export default function Timeline({
               </>
             )}
 
+            {manual && <>
+              <SyncMarker track="GPS" top={36} offset={dataOffsetMs} duration={dataDuration}
+                mark={gpsMark} setMark={setGpsMark} target={videoAt} aligned={aligned}
+                x={gpsAt == null ? null : tToX(gpsAt)} width={containerW}
+                playhead={playheadT} pxPerMs={pxPerMs} onPause={onPause} onMove={onDataOffsetChange} />
+              <SyncMarker track="视频" top={88} offset={videoOffsetMs} duration={videoDuration * 1000}
+                mark={videoMark} setMark={setVideoMark} target={gpsAt} aligned={aligned}
+                x={videoAt == null ? null : tToX(videoAt)} width={containerW}
+                playhead={playheadT} pxPerMs={pxPerMs} onPause={onPause} onMove={onVideoOffsetChange} />
+            </>}
             {hover!=null && !drag && inspect!=null && (reading || still) &&
               <div className="inspect-time" style={{left:Math.max(0,Math.min(hover+160>containerW?hover-156:hover+10,containerW-148))}}>
                 {still && <img src={still} alt="当前时间段缩略图"/>}
                 <strong>{lapClock(sec>=0 && sec<videoDuration ? sec : (inspect-dataOffsetMs)/1000)}</strong>
-                {reading && <span>{reading.lapNum ? '第 '+reading.lapNum+' 圈 · ':''}{reading.speed.toFixed(1)} km/h</span>}
+                {reading && <span>{!editingGate && reading.lapNum ? '第 '+reading.lapNum+' 圈 · ':''}{reading.speed.toFixed(1)} km/h</span>}
               </div>}
             <span className="head-time" style={{left:playheadX}}>{lapClock(videoDuration ? (playheadT-videoOffsetMs)/1000 : (playheadT-dataOffsetMs)/1000)}</span>
             {/* 中央 Playhead — 永远固定在屏幕中央 */}
@@ -415,12 +453,13 @@ export default function Timeline({
       {laps.length > 0 && (
         <LapChips
           laps={laps}
+          digits={editingGate ? 3 : 2}
           activeLapNum={activeLapNum}
           onJumpToLap={onJumpToLap}
           exportMode={exportRangeSelection?.mode ?? 'full'}
           distances={lapDistances}
           selectedLapNum={exportRangeSelection?.selectedLapNum}
-          onSelectLapForExport={videoDuration > 0 ? (lapNum) => {
+          onSelectLapForExport={videoDuration > 0 && !editingGate ? (lapNum) => {
             if (onExportRangeChange) {
               onExportRangeChange({
                 mode: lapNum == null ? 'full' : 'lap',
@@ -459,10 +498,10 @@ function Track({ y, label, left, right, color, border, labelColor, dragging, onM
       style={{ top: y, left, width }}
       onMouseDown={onMouseDown}
     >
-      <span style={{ left: Math.max(0, -left) + 8 }}
+      {label && <span style={{ left: Math.max(0, -left) + 8 }}
         className={`absolute z-[1] top-1 rounded bg-black/70 px-1.5 py-0.5 text-[11px] font-semibold ${labelColor} pointer-events-none whitespace-nowrap`}>
         {label}
-      </span>
+      </span>}
       {children}
     </div>
   )
@@ -493,7 +532,8 @@ const SpeedThumbnail = memo(function SpeedThumbnail({ points, widthPx }: {
 })
 
 /** 圈分段：All Laps + 每一圈带 delta 徽章 + 导出选择 */
-function LapChips({ laps, activeLapNum, onJumpToLap, exportMode, selectedLapNum, onSelectLapForExport, distances }: {
+function LapChips({ laps, activeLapNum, onJumpToLap, exportMode, selectedLapNum, onSelectLapForExport, distances, digits }: {
+  digits: number
   laps: LapInfo[]
   activeLapNum: number | null
   onJumpToLap: (lap: LapInfo | null) => void
@@ -548,11 +588,11 @@ function LapChips({ laps, activeLapNum, onJumpToLap, exportMode, selectedLapNum,
             )}
             {!lap.isBest && delta > 0 && (
               <span className="absolute -top-2 left-1/2 -translate-x-1/2 text-[9px] font-bold px-1.5 py-0.5 rounded-full lap-delta">
-                +{delta.toFixed(2)}
+                +{delta.toFixed(digits)}
               </span>
             )}
             <span className="font-bold text-sm">第 {lap.lapNum} 圈</span>
-            <span className="font-mono text-[10px] opacity-80 mt-0.5">{formatLap(lap.lapTime)}</span>
+            <span className="font-mono text-[10px] opacity-80 mt-0.5">{formatLap(lap.lapTime, digits)}</span>
             <span className="font-mono text-[10px] text-emerald-200 mt-1" title="GPS 行车线长度估算，受驾驶走线与定位精度影响；记录段不代表完整一圈">
               {distances.get(lap.lapNum)?.meters == null ? '距离未知' : `${distances.get(lap.lapNum)?.complete ? '约' : '已记录'} ${distances.get(lap.lapNum)!.meters!.toFixed(1)} 米`}
             </span>

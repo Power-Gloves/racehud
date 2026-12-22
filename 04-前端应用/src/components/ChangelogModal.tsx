@@ -13,6 +13,7 @@ const images = import.meta.glob<string>('./history/*.{jpg,png}', {
   import: 'default',
 })
 const dimensions: Record<string, [number, number]> = {
+  '3.1.4': [1342, 288],
   '3.1.3': [1920, 1080],
   '3.0.0': [1080, 810],
   '2.5.0': [1404, 389],
@@ -23,6 +24,19 @@ const dimensions: Record<string, [number, number]> = {
   '2.0.0': [960, 540],
 }
 const releases = [
+  {
+    version: '3.1.4',
+    date: '2026-12-23',
+    title: '双轨关键帧对齐',
+    icon: '◇',
+    items: [
+      '点击「已锁定」解锁时间轴，在 GPS 和视频轨上分别标记同一次过线。拖动菱形靠近另一点即可吸附，也可以点「对齐两点」。',
+      '确认画面和数据同步后点「完成对齐」。重新解锁可以微调，换素材时清除关键帧。',
+      '起跑线调整移到右侧，微调时可同时查看视频和底部圈速。',
+      '极简主题平滑 G 球的移动、外环和读数，减少抖动。',
+    ],
+    shots: [{ src: images['./history/sync.png'], label: '双轨打点与时间差 · 模拟数据' }],
+  },
   {
     version: '3.1.3',
     date: '2026-12-22',

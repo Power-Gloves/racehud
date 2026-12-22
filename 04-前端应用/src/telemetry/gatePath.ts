@@ -57,7 +57,8 @@ export function gatePath(samples: LapSample[]) {
       return metres[a] + (i - a) * (metres[Math.min(last, a + 1)] - metres[a])
     },
     path: points.map((p, i) => (i ? 'L' : 'M') + p.x.toFixed(2) + ' ' + p.y.toFixed(2)).join(''),
-    width: Math.max(60, right - left + 40, (bottom - top + 40) * 2),
+    width: Math.max(60, right - left + 40),
+    height: Math.max(60, bottom - top + 40),
     x: (left + right) / 2, y: (top + bottom) / 2,
   }
 }

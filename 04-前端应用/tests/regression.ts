@@ -11,8 +11,8 @@ import { interpolateSampleAt } from '../src/telemetry/laps'
 import { autoDetectLaps, detectGate } from '../src/telemetry/autoLap'
 import { gatePath } from '../src/telemetry/gatePath'
 import { alignAccel } from '../src/telemetry/align'
-import { gpsToVideo, videoToGps, validateRange, lapSeekTime } from '../src/telemetry/time'
-import { prepareTelemetry } from '../src/telemetry/prepare'
+import { gpsToVideo, videoToGps, validateRange, lapSeekTime, snapOffset } from '../src/telemetry/time'
+import { nearestCrossing, prepareTelemetry, previewGate } from '../src/telemetry/prepare'
 import { createStartLightsCue, getStartLightsState } from '../src/themes/startLights'
 import { measureLapDistance } from '../src/telemetry/lapDistance'
 import { compareTimeAt, getComparableLaps, replayEntry, replayTimeline } from '../src/telemetry/lapCompare'
@@ -20,6 +20,7 @@ import { analysisAt, buildLapAnalysis } from '../src/telemetry/lapAnalysis'
 import type { ComparableLap } from '../src/telemetry/lapCompare'
 import { time, values } from '../src/themes/studio/graphics'
 import { inertia } from '../src/themes/inertia'
+import { minimalGForce } from '../src/themes/builtin/minimal'
 import { steeringAngle } from '../src/themes/steering'
 import { previewFrame } from '../src/themes/studio/preview'
 import { recentSpeed } from '../src/themes/studio/kerb'
@@ -104,6 +105,22 @@ test('三维导出按圈时间连续取景，跨五秒边界和回拖不跳机�
 function sample(t: number, lapNum = 1, lapTimeInLap = t) {
   return { t, lapNum, lapTimeInLap, lat: 30, lng: 114, speed: 30, heading: 0, altitude: 0, sats: 10, acceleration: 0, gLong: 0, gLat: 0, distance: 0 }
 }
+test('关键帧按屏幕像素吸附，移动任一轨道后视频与 GPS 的时间换算一致', () => {
+  const origin = 1760000000000
+  for (const [gps, video] of [[18000, 15000], [0, 133.5], [4520.25, 0]]) {
+    const dataOffset = origin - 700
+    const videoOffset = origin + 300
+    const nearData = videoOffset + video - gps + 80
+    const nearVideo = dataOffset + gps - video - 80
+    const movedData = snapOffset(nearData, gps, videoOffset + video, .1)
+    const movedVideo = snapOffset(nearVideo, video, dataOffset + gps, .1)
+    assert.equal(videoToGps(video / 1000, origin, movedData, videoOffset), origin + gps)
+    assert.equal(gpsToVideo(origin + gps, origin, dataOffset, movedVideo), video / 1000)
+    assert.equal(snapOffset(nearData, gps, videoOffset + video, .2), nearData)
+    assert.equal(snapOffset(nearVideo, video, null, .1), nearVideo)
+  }
+  assert.equal(snapOffset(-110, 100, 0, .1), -100)
+})
 test('手动设线后点第 5 圈，视频回读截断到微秒也不退回第 4 圈', () => {
   const start = 1760000000000
   const crossing = start + 262583.00927734375
@@ -158,6 +175,43 @@ test('手动预览不改设备数据，应用后圈边界保留采样间的过�
   assert.ok(Math.abs(first.startT - 2004) < .001)
   assert.ok(Math.abs(first.endT - 42004) < .001)
   assert.equal(prepareTelemetry(raw, null).data, raw)
+})
+test('微调起跑线优先跟随当前过线，避开没有视频覆盖的圈次', () => {
+  const times = [1000, 61000.25, 121000, 181000]
+  assert.equal(nearestCrossing(times, 61010, 0, 190000), 61000.25)
+  assert.equal(nearestCrossing(times, 1000, 4000, 190000), 61000.25)
+  assert.equal(nearestCrossing(times, 181000, 100000, 180000), 121000)
+  assert.equal(nearestCrossing(times, 5000, 2000, 12000), undefined)
+  assert.equal(nearestCrossing([], 5000, 0, 50000), undefined)
+})
+test('起跑线实时圈速与应用结果一致，保留设备圈号并排除首尾残圈', () => {
+  const samples = Array.from({ length: 1261 }, (_, i) => {
+    const a = i / 400 * Math.PI * 2
+    return { ...sample(i * 100, 4 + Math.floor((i + 50) / 400), ((i + 50) % 400) * 100),
+      lat: 30 + Math.sin(a) * .001, lng: 114 + Math.cos(a) * .001 }
+  })
+  const raw = { samples, meta: { ...previewFrame.meta, startTime: 0, endTime: 126000 } }
+  const before = JSON.stringify(samples)
+  const device = previewGate(raw, null, false)
+  assert.deepEqual(device.laps.map(l => l.lapNum), [5, 6])
+  const pos = 20.25 / (samples.length - 1)
+  const manual = previewGate(raw, pos, false)
+  const file = { ...raw, meta: { ...raw.meta, fileLine: manual.finishLine! } }
+  for (const useFile of [false, true]) {
+    const position = useFile ? null : pos
+    const preview = previewGate(file, position, useFile)
+    const applied = prepareTelemetry(file, position, useFile)
+    const reopened = previewGate(file, position, useFile, applied)
+    assert.equal(preview.laps.length, 3)
+    assert.equal(preview.times.length, 4)
+    assert.equal(preview.laps.filter(l => l.isBest).length, 1)
+    for (const [i, lap] of preview.laps.entries()) {
+      assert.equal(lap.lapNum, reopened.laps[i].lapNum)
+      assert.equal(lapClock(lap.lapTime, 3), lapClock(reopened.laps[i].lapTime, 3))
+    }
+  }
+  assert.equal(previewGate({ ...raw, samples: samples.slice(0, 160) }, pos, false).laps.length, 0)
+  assert.equal(JSON.stringify(samples), before)
 })
 test('高采样率低速轨迹也应检测到完整圈', () => {
   const samples = Array.from({ length: 1201 }, (_, i) => {
@@ -315,6 +369,29 @@ test('局部得失时间来自位置用时，而不是整圈时间差线性摊�
   assert.ok(Math.abs(analysisAt(result, 250)!.delta - 2) < .05)
   assert.ok(Math.abs(analysisAt(result, 750)!.delta + 2) < .05)
   assert.equal(result.points.at(-1)!.delta, 0)
+})
+test('极简 G 球抑制高频跳动，保持持续过弯、制动和回拖读数', () => {
+  const samples = Array.from({length: 21}, (_, i) => ({
+    ...sample(i * 100), gLat: i < 10 ? (i % 2 ? 1.3 : .7) : -1, gLong: -.5,
+  }))
+  const read = (playheadT: number) => minimalGForce({
+    ...previewFrame, samples, playheadT, meta: {...previewFrame.meta, sampleRate: 10},
+    current: interpolateSampleAt(samples, playheadT),
+  })
+  const turn = read(400)
+  assert.equal(turn.maxG, 2)
+  assert.ok(Math.abs(turn.gLat - 1) < .03)
+  assert.ok(Math.abs(turn.gLat - read(500).gLat) < .06)
+  assert.ok(Math.abs(read(1500).gLat + 1) < 1e-6)
+  assert.equal(read(1500).gLong, -.5)
+  assert.deepEqual(read(400), turn)
+  assert.equal(samples[4].gLat, .7)
+})
+test('极简 G 球兼容稀疏插值和高负载，缺失读数时居中', () => {
+  const samples = [{...sample(0), gLong: 3}, sample(1000)]
+  const frame = {...previewFrame, samples, playheadT: 250, current: interpolateSampleAt(samples, 250)}
+  assert.deepEqual(minimalGForce(frame), {gLat: 0, gLong: 2.25, maxG: 3})
+  assert.deepEqual(minimalGForce({...frame, current: null}), {gLat: 0, gLong: 0, maxG: 3})
 })
 test('G 球向弯外偏移，加速向下、制动向上。转角跟随转弯方向', () => {
   assert.deepEqual(inertia(-1, .3), { x: 1, y: .3 })

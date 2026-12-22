@@ -1,4 +1,4 @@
-import GatePicker, { type GateProps } from './GatePicker'
+import GatePicker, { GateEntry, type GateProps } from './GatePicker'
 import { Icon } from '../mailang/Instruments'
 import { useState, useEffect } from 'react'
 import ThemePicker from './ThemePicker'
@@ -56,6 +56,7 @@ export default function SettingsPanel({
   const elapsed=start ? (performance.now()-start)/1000 : 0
   const progress=exportProgress ?? 0
   const eta=progress>0 && elapsed>3 ? Math.ceil(elapsed*(1-progress)/progress) : null
+  if (gate?.edit) return <GatePicker {...gate} edit={gate.edit}/>
   return (
     <div className="inspector">
     <fieldset disabled={exporting} className="inspector-scroll">
@@ -66,7 +67,7 @@ export default function SettingsPanel({
 
       <div className="border-t border-[#2a2a2a]" />
 
-      {gate && <GatePicker {...gate} />}
+      {gate && <GateEntry {...gate} />}
 
       <Field label="分辨率">
         <Segment

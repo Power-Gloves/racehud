@@ -7,7 +7,8 @@
  *   - 速度（左下）为视觉主角，圈速差（顶部）为核心指标
  *   - 地图、G球轻量呈现，不喧宾夺主
  */
-import type { Theme } from '../types'
+import { lowerBound } from '../../telemetry/laps'
+import type { HudFrame, Theme } from '../types'
 import {
   drawSpeedGauge, drawLapInfo, drawLapList, drawGForceBall, drawMiniMap,
   pctBox, type WidgetSkin,
@@ -49,6 +50,42 @@ const CARD_SKIN: WidgetSkin = {
   textShadow: 'rgba(0,0,0,0.85)',
 }
 
+const ranges = new WeakMap<HudFrame['samples'], number>()
+const radiusMs = 300
+
+/** 只平滑极简的显示值。按播放时间对称取样，回拖和逐帧导出不依赖上一帧。 */
+export function minimalGForce({ samples, current, playheadT: t, meta }: HudFrame) {
+  let maxG = ranges.get(samples)
+  if (maxG === undefined) {
+    maxG = 2 // 低负载片段也不放大小幅振动
+    for (const s of samples) {
+      const g = Math.hypot(s.gLat, s.gLong)
+      if (Number.isFinite(g) && g > maxG) maxG = g
+    }
+    ranges.set(samples, maxG)
+  }
+
+  const raw = { gLat: current?.gLat ?? 0, gLong: current?.gLong ?? 0, maxG }
+  // 稀疏日志保留帧间插值，避免窗口内只有一个点时卡顿。
+  if (!current || meta.sampleRate < 5 || !Number.isFinite(t) || !samples.length) return raw
+  const next = lowerBound(samples, t)
+  if (next >= samples.length || t < samples[0].t) return raw
+  if (next && samples[next].t !== t && samples[next].t - samples[next - 1].t > 500) return raw
+
+  let lat = 0, long = 0, weight = 0
+  for (let i = lowerBound(samples, t - radiusMs); i < samples.length; i++) {
+    const s = samples[i]
+    const u = (s.t - t) / radiusMs
+    if (u >= 1) break
+    if (!Number.isFinite(s.gLat) || !Number.isFinite(s.gLong)) continue
+    const w = (1 - u * u) ** 2
+    lat += s.gLat * w
+    long += s.gLong * w
+    weight += w
+  }
+  return weight ? { gLat: lat / weight, gLong: long / weight, maxG } : raw
+}
+
 export const minimalTheme: Theme = {
   id: 'minimal',
   name: '极简',
@@ -68,6 +105,6 @@ export const minimalTheme: Theme = {
     // 左下：速度（视觉主角，透明叠加）
     drawSpeedGauge(ctx, pctBox(frame, 'bl', 0.025, 0.05, 0.17, 0.23), frame, TRANSPARENT_SKIN)
     // 右下：G球（轻量透明）
-    drawGForceBall(ctx, pctBox(frame, 'br', 0.025, 0.05, 0.12, 0.19), frame, TRANSPARENT_SKIN)
+    drawGForceBall(ctx, pctBox(frame, 'br', 0.025, 0.05, 0.12, 0.19), minimalGForce(frame), TRANSPARENT_SKIN)
   },
 }

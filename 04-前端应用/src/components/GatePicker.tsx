@@ -1,26 +1,34 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useMemo, useState, type PointerEvent } from 'react'
 import type { useTelemetry } from '../hooks/useTelemetry'
 import { gatePath } from '../telemetry/gatePath'
-import { prepareTelemetry } from '../telemetry/prepare'
-import { detectGate } from '../telemetry/autoLap'
+import type { previewGate } from '../telemetry/prepare'
 import { Icon } from '../mailang/Instruments'
 import './gate.css'
+
+export type GateEdit = {
+  pos: number | null
+  file: boolean
+  preview: ReturnType<typeof previewGate>
+  originalTime: number
+  unavailable?: boolean
+}
 
 export type GateProps = {
   source: NonNullable<ReturnType<typeof useTelemetry>['gateSource']>
   time: number
-  pause: () => void
-  apply: (position: number | null, file: boolean) => void
+  edit: GateEdit | null
+  disabled: boolean
+  open: () => void
+  update: (position: number | null, file: boolean, keepFrame?: boolean) => void
+  close: (apply: boolean) => void
 }
 const mode = (file: boolean, manual: boolean, device: boolean) =>
   file ? '文件' : manual ? '手动' : device ? '设备' : '自动'
 
-export default function GatePicker(props: GateProps) {
-  const { source, pause } = props
-  const [open, setOpen] = useState(false)
+export function GateEntry({ source, open, disabled }: GateProps) {
   return <div>
-    <button className="gate-entry" disabled={!source.prepared.finishLine}
-      onClick={() => { pause(); setOpen(true) }} aria-haspopup="dialog">
+    <button className="gate-entry" disabled={disabled || !source.prepared.finishLine}
+      onClick={open}>
       <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
         <path d="M3 3h2v18H3zM6 3h15v12H6zM6 3v4h5V3zm10 0v4h5V3zm-5 4v4h5V7zm-5 4v4h5v-4zm10 0v4h5v-4z" fillRule="evenodd"/>
       </svg>
@@ -28,30 +36,15 @@ export default function GatePicker(props: GateProps) {
       <span>{mode(source.fileLine, source.autoLapPos != null, source.prepared.useDevice)} · {source.prepared.crossings} 次过线</span>
       <b>调整 ›</b>
     </button>
-    {open && <GateDialog {...props} close={() => setOpen(false)} />}
   </div>
 }
 
-function GateDialog({ source, time, apply, close }: GateProps & { close: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    const el = dialog.current!
-    el.showModal()
-    return () => el.close()
-  }, [])
+export default function GatePicker({ source, time, edit: draft, update, close }: GateProps & { edit: GateEdit }) {
   const { raw } = source
   const map = useMemo(() => gatePath(raw.samples), [raw])
-  const [draft, setDraft] = useState({ pos: source.autoLapPos, file: source.fileLine })
+  const { preview } = draft
   const [zoom, setZoom] = useState<{ x: number; y: number } | null>(null)
   const unchanged = draft.pos === source.autoLapPos && draft.file === source.fileLine
-  const preview = useMemo(() => {
-    if (unchanged) return source.prepared
-    if (draft.pos === null && !draft.file) return prepareTelemetry(raw, null)
-    const info = detectGate(raw.samples, {
-      trackPosition: draft.pos, fileLine: draft.file ? raw.meta.fileLine : undefined,
-    })
-    return { ...info, crossings: info.crossings.length, useDevice: false }
-  }, [source, unchanged, raw, draft])
   const line = preview.finishLine!
   const a = map.point(line.a), b = map.point(line.b)
   const x = (a.x + b.x) / 2, y = (a.y + b.y) / 2
@@ -62,24 +55,25 @@ function GateDialog({ source, time, apply, close }: GateProps & { close: () => v
   const low = Math.max(0, Math.min(center - 15, distance))
   const high = Math.min(map.length, Math.max(center + 15, distance))
   const width = zoom ? 76 : map.width
-  const unit = width / 620
+  const height = zoom ? 42 : map.height
+  const unit = Math.max(width / 320, height / 226)
   const ahead = distance + 32 * unit
   const arrow = ahead < map.length ? ahead : distance - 32 * unit
   const tip = map.pointAtDistance(arrow)
   const tail = map.pointAtDistance(arrow - 5 * unit)
   const angle = Math.atan2(tip.y - tail.y, tip.x - tail.x) * 180 / Math.PI
-  const view = [(zoom ?? map).x - width / 2, (zoom ?? map).y - width / 4, width, width / 2]
+  const view = [(zoom ?? map).x - width / 2, (zoom ?? map).y - height / 2, width, height]
   const offset = distance - center
   const samples = raw.samples.slice(Math.max(0, Math.floor(index) - 5), Math.floor(index) + 7)
   useEffect(() => {
     if (zoom && (Math.abs(zoom.x - x) > 28 || Math.abs(zoom.y - y) > 12)) setZoom({ x, y })
   }, [zoom, x, y])
-  function select(i: number) {
-    setDraft({ pos: i / map.last, file: false })
+  function select(i: number, keepFrame = false) {
+    update(i / map.last, false, keepFrame)
     setAnchor(null)
   }
   function move(m: number) {
-    setDraft({ pos: map.atDistance(m) / map.last, file: false })
+    update(map.atDistance(m) / map.last, false)
     setAnchor(center)
   }
   function pick(e: PointerEvent<SVGSVGElement>) {
@@ -90,11 +84,11 @@ function GateDialog({ source, time, apply, close }: GateProps & { close: () => v
     select(map.nearest(p.x, p.y))
   }
   const inRange = time >= raw.meta.startTime && time <= raw.meta.endTime
-  return <dialog ref={dialog} className="gate-dialog" aria-label="调整起跑线" onCancel={close}>
+  return <section className="inspector gate-panel" aria-label="调整起跑线">
     <header>
+      <button autoFocus onClick={() => close(false)} aria-label="返回画面与导出"><Icon name="back"/></button>
       <strong>调整起跑线</strong>
       <span>{mode(draft.file, draft.pos != null, preview.useDevice)} · {preview.crossings} 次过线</span>
-      <button onClick={close} aria-label="关闭">×</button>
     </header>
     <div className="gate-map">
       <svg viewBox={view.join(' ')} aria-label="点选轨迹设置起跑线" onPointerDown={pick} onPointerMove={pick}>
@@ -116,8 +110,8 @@ function GateDialog({ source, time, apply, close }: GateProps & { close: () => v
     </div>
     <div className="gate-controls">
       <div className="gate-row">
-        <button disabled={!inRange} onClick={() => select(map.atTime(time))}><Icon name="target"/>当前位置设线</button>
-        {raw.meta.fileLine && <button onClick={() => { setAnchor(null); setDraft({pos:null,file:true}) }}>文件起跑线</button>}
+        <button disabled={!inRange} onClick={() => select(map.atTime(time), true)}><Icon name="target"/>当前位置设线</button>
+        {raw.meta.fileLine && <button onClick={() => { setAnchor(null); update(null, true) }} title="使用文件起跑线">文件线</button>}
         <output>{(offset >= 0 ? '+' : '') + offset.toFixed(2)} m</output>
       </div>
       <input type="range" aria-label="起跑线位置" min={low} max={high} step="any" value={distance}
@@ -132,11 +126,13 @@ function GateDialog({ source, time, apply, close }: GateProps & { close: () => v
             onClick={() => move(distance + d)}>{d > 0 ? '+' : '−'}{Math.abs(d)} m</button>)}
       </div>
     </div>
+    <div className="gate-status">
+      {draft.unavailable ? '视频未覆盖这次过线' : !preview.laps.length ? '未形成完整圈' : null}
+    </div>
     <footer>
-      <button onClick={() => { setAnchor(null); setDraft({pos:null,file:false}) }}>恢复默认</button>
-      {preview.crossings < 2 && <span>未形成完整圈</span>}
-      <button onClick={close}>取消</button>
-      <button className="gate-apply" disabled={unchanged} onClick={() => { apply(draft.pos, draft.file); close() }}>应用</button>
+      <button onClick={() => { setAnchor(null); update(null, false) }}>恢复默认</button>
+      <button onClick={() => close(false)}>取消</button>
+      <button className="gate-apply" disabled={unchanged} onClick={() => close(true)}>应用</button>
     </footer>
-  </dialog>
+  </section>
 }
