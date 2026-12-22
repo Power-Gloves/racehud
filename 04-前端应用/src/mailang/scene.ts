@@ -12,6 +12,7 @@ import { createTrail } from './trail'
 import type { Look } from './Appearance'
 import * as T from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { boostWheelZoom } from './wheelZoom'
 import type { Track } from '../tracks/coordinates'
 import { buildCircuit, point } from './circuit'
 import type { ReplayPath } from './replay'
@@ -33,6 +34,7 @@ export function createTrack(
     camera = new T.PerspectiveCamera(36, 1, 0.2, Math.max(1500, span * 12))
   scene.background = new T.Color(0x202023)
   const controls = new OrbitControls(camera, renderer.domElement)
+  const removeWheelZoom = boostWheelZoom(renderer.domElement, controls)
   controls.maxPolarAngle = 1.48
   controls.minDistance = 3
   controls.maxDistance = Math.max(510, span * 8)
@@ -59,6 +61,7 @@ export function createTrack(
       if (car.lab.current) car.lab.current.visible = !far
       car.kart.visible = !car.lab.current || far
       car.driverMount.visible = !far
+      car.lab.showPilot(!far)
       const tag = car.label
       if (!compare || !car.vehicle.visible || !settings?.marker) {
         tag.hidden = true
@@ -316,7 +319,8 @@ export function createTrack(
         const wheels = lab.wheels ?? basic
         spin(wheels, motion.distance, motion.steer)
         if (lab.current) spin(basic, motion.distance, motion.steer)
-        driver.update(look, motion.steer, motion.lat, motion.long, lab.key)
+        if (lab.update(look, motion.steer, motion.lat, motion.long)) driver.root.visible = false
+        else driver.update(look, motion.steer, motion.lat, motion.long, lab.key)
         if (primary) lights.update(vehicle.position, vehicle.rotation.y, wheels)
         updateTrail(at, time, start, look, lab.rear)
       }
@@ -594,14 +598,16 @@ export function createTrack(
       render()
     },
     select: lab.select,
+    vehiclesReady: () => Promise.all(actors.map((car) => car.lab.ready)),
     multi,
     async selectCar(
       i: number,
       model: Parameters<typeof lab.select>[0],
       kit: number,
+      sport: boolean,
     ) {
       const car = actors[i]
-      await car.lab.select(model, kit)
+      await car.lab.select(model, kit, sport)
       if (!dead) {
         render()
       }
@@ -615,6 +621,7 @@ export function createTrack(
         car.label.remove()
       }
       resize.disconnect()
+      removeWheelZoom()
       controls.dispose()
       scene.traverse((o) => {
         if (o instanceof T.Mesh) {

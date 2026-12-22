@@ -1,3 +1,4 @@
+import { sportDriver } from './clubKart'
 import LapComparisonChart from '../components/LapComparisonChart'
 import type { AnalysisPoint, LapAnalysis } from '../telemetry/lapAnalysis'
 import { extendRun } from './movieRange'
@@ -335,6 +336,7 @@ function Player({
         suit: i ? '#8e3515' : '#164c9a',
         helmet: i ? '#ff7621' : '#218cff',
         driver: true,
+        originalSuit: false,
         closeUp: false,
         dof: false,
         enabled: true,
@@ -451,6 +453,7 @@ function Player({
           i,
           models.find((m) => m.key === o.model),
           o.kit ?? 0,
+          sportDriver(o),
         ),
     )
   }, [
@@ -459,6 +462,10 @@ function Player({
     options[1].model,
     options[0].kit,
     options[1].kit,
+    options[0].driver,
+    options[1].driver,
+    options[0].driverStyle,
+    options[1].driverStyle,
     layout,
     retry,
     racing,

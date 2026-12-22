@@ -1,3 +1,4 @@
+import { sportDriver } from './clubKart'
 import { autoLayout, closedLoop, knownLayout } from '../tracks/autoLayout'
 import { gpsPair } from '../tracks/gpsPair'
 import LapCompare from '../components/LapCompare'
@@ -394,8 +395,9 @@ export default function Studio({
     void engine.current?.select(
       models.find((m) => m.key === look.model),
       Number.isInteger(kit) && kits[kit] ? kit : 3,
+      sportDriver(look),
     )
-  }, [models, look.model, look.kit, layout, dual])
+  }, [models, look.model, look.kit, look.driver, look.driverStyle, layout, dual])
   useEffect(() => {
     engine.current?.view(mode)
   }, [mode, layout, dual])

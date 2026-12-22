@@ -2,7 +2,7 @@ import * as T from 'three'
 import type { Look } from './Appearance'
 
 export function supportsDriver(key: string) {
-  return ['', 'mod', '401TS', 'TDX', 'Vinish', 'Rookie'].includes(key)
+  return ['', 'mc-kr2', 'mc-rental', 'mod', '401TS', 'TDX', 'Rookie'].includes(key)
 }
 export function createDriver() {
   const root = new T.Group(),
@@ -100,9 +100,9 @@ export function createDriver() {
       suit.color.set(look.suit)
       shell.color.set(look.helmet)
       root.position.set(
-        key === 'mod' ? -0.028 : 0,
+        key === 'mod' || key === 'mc-kr2' ? -0.028 : 0,
         key === 'mod' ? -0.03 : key ? 0 : 0.17,
-        key === 'mod' ? 0.055 : 0,
+        key === 'mc-rental' ? 0.095 : key === 'mod' || key === 'mc-kr2' ? 0.055 : 0,
       )
       root.rotation.x = long * 0.023
       head.rotation.set(-0.055 + long * 0.065, steer * 1.4, lat * 0.085, 'YXZ')

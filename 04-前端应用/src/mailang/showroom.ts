@@ -1,3 +1,7 @@
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
+import { clubDriver, clubKart, factoryPaint } from './clubKart'
+import { supportsDriver } from './driver'
+import type { Look } from './Appearance'
 import { wheelRig, type Wheels } from './motion'
 import * as T from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
@@ -37,10 +41,8 @@ function release(root: T.Object3D) {
         if (t instanceof T.Texture) resources.add(t)
     }
   })
-  resources.forEach((r) => {
-    if (r instanceof T.Texture) r.image?.close?.()
-    r.dispose()
-  })
+  // Three 的阴影材质在换车后还可能引用上帧贴图，不能提前关闭共享的 ImageBitmap。
+  resources.forEach((r) => r.dispose())
 }
 
 // 使用展厅本地的 UV 和绘制函数，换装时还原原材质及 UV。
@@ -167,7 +169,23 @@ export function showroom(
   let wheels: Wheels | undefined
   let rear = 0.93
   let pending: AbortController | undefined
+  let cockpit: T.Group | undefined
+  let paintKart: ReturnType<typeof clubKart> | undefined
+  let pilot: T.Group | undefined
+  let movePilot: ReturnType<typeof clubDriver> | undefined
+  let ready = Promise.resolve()
+  let lastKit: number | undefined
+  function removePilot() {
+    if (pilot) {
+      pilot.removeFromParent()
+      release(pilot)
+    }
+    pilot = movePilot = undefined
+  }
   function clear() {
+    removePilot()
+    cockpit = undefined
+    paintKart = undefined
     undo()
     undo = () => {}
     if (current) {
@@ -180,26 +198,25 @@ export function showroom(
     key = ''
     basic.visible = true
   }
-  async function select(model: Model | undefined, kit: number) {
+  async function load(model: Model | undefined, kit: number, sport: boolean) {
     const id = ++version,
       active = () => id === version
     pending?.abort()
-    if (!model) {
-      clear()
-      status('')
-      render()
-      return
-    }
-    status('正在载入 ' + model.name + '…')
+    const request = new AbortController()
+    pending = request
+    const target = model?.key ?? ''
+    const change = key !== target
+    if (!model && change) clear()
+    if (!sport) removePilot()
+    if (model && change) status('正在载入 ' + model.name + '…')
     try {
-      if (key !== model.key) {
-        pending = new AbortController()
+      if (model && change) {
         const base = model.local ? '/__mailang/' : './karts/'
         const response = await fetch(base + model.key + '.glb', {
-          signal: pending.signal,
+          signal: request.signal,
         })
         if (!response.ok) throw Error()
-        const gltf = await new GLTFLoader().parseAsync(
+        const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(
           await response.arrayBuffer(),
           '',
         )
@@ -227,28 +244,76 @@ export function showroom(
         current = group
         key = model.key
         parent.add(group)
+        if (factoryPaint[key]) {
+          cockpit = root
+          paintKart = clubKart(root, key)
+        }
         basic.visible = false
       }
-      undo()
-      undo = () => {}
-      if (key === 'mod' && current) {
+      if (key === 'mod' && current && (change || kit !== lastKit)) {
+        undo()
+        undo = () => {}
+        lastKit = undefined
         const restore = await dress(current, kit, active)
         if (!active()) return
         undo = restore
+        lastKit = kit
+      }
+      if (sport && supportsDriver(key) && !pilot) {
+        try {
+          const response = await fetch('./karts/mc-driver.glb', { signal: request.signal })
+          if (!response.ok) throw Error('车手模型不可用')
+          const { scene } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(await response.arrayBuffer(), '')
+          if (!active()) {
+            release(scene)
+            return
+          }
+          pilot = scene
+          movePilot = clubDriver(scene)
+          if (cockpit) cockpit.add(scene)
+          else {
+            const mount = new T.Group()
+            mount.position.y = -0.095
+            mount.add(scene)
+            pilot = mount
+            parent.add(mount)
+          }
+        } catch (error) {
+          if (!active()) return
+          removePilot()
+          status('车手载入失败，已显示简化车手。')
+          render()
+          return
+        }
       }
       status('')
       render()
     } catch (e) {
       if (active()) {
         clear()
-        status(model.name + ' 载入失败，已显示简化车模。')
+        status((model?.name ?? '车模') + ' 载入失败，已显示简化车模。')
         render()
         console.warn(e)
       }
     }
   }
   return {
-    select,
+    select(model: Model | undefined, kit: number, sport = false) {
+      ready = load(model, kit, sport)
+      return ready
+    },
+    get ready() {
+      return ready
+    },
+    update(look: Look, steer: number, lat: number, long: number) {
+      paintKart?.(look, steer)
+      if (!movePilot || !pilot) return false
+      if (look.driver) movePilot(look, steer, lat, long, key)
+      return true
+    },
+    showPilot(visible: boolean) {
+      if (pilot) pilot.visible = visible
+    },
     get wheels() {
       return wheels
     },

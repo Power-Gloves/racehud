@@ -35,6 +35,8 @@ export async function film(
   if (!ctx) throw Error('无法创建合成画布')
   if (!await scene.ready) throw Error('赛道模型未就绪，请重新打开赛道')
   if (signal.aborted) throw Error('已取消导出')
+  await scene.vehiclesReady()
+  if (signal.aborted) throw Error('已取消导出')
   const disk = await createDiskOutput()
   let capture: ReturnType<typeof scene.capture> | undefined
   let output: Output | undefined

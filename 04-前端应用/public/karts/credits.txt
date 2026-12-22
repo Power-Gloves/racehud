@@ -1,14 +1,12 @@
 RaceHUD · 车辆模型
-展示时调整朝向和尺寸，部分车型附加车手及车轮动画。原始 GLB 内保留作者元数据。
-CC BY 4.0 · https://creativecommons.org/licenses/by/4.0/
+展示时调整朝向和尺寸，可选车手及车轮动画。
 
 401TS.glb · Racer 401 TS · 本地 Blender 工程
 TDX.glb · TDX S · 本地 Blender 工程
 Rookie.glb · Rookie EVM · 本地 Blender 工程
-f48f8e.glb · Racing Kart · scailman CC BY 4.0 https://sketchfab.com/3d-models/racing-kart-f48f8e66bba6492eadc000d2585b6a32
-4462e8.glb · Go-Kart · ROY CC BY 4.0 https://sketchfab.com/3d-models/go-kart-4462e8d8d0784c1f91f06c18408b1deb
-Vinish.glb · Racing Kart 71 · vinish.dev CC BY 4.0 https://vinish.dev/free-3d-models/
-be75c2.glb · Kart · b3s CC BY 4.0 https://sketchfab.com/3d-models/kart-be75c2ff6b1c4f0487ad1b689951c56a
-8f77df.glb · Go-Kart Classic · stevespencer CC BY 4.0 https://sketchfab.com/3d-models/go-kart-8f77df22ecc84682a0264c0310db0f70
-233881.glb · Go Kart · Samuel Thomas CC BY 4.0 https://sketchfab.com/3d-models/go-kart-2338810f0b1e444bace9bd7796b8c9e4
 mod.glb · Modular Kart · KA100 · ohyeah2389 · https://github.com/ohyeah2389/Modular-Kart · RaceHUD 适配与换色，模型使用依据作者单独许可，未授予第三方再分发权。
+
+MyCarting 合作素材
+mc-kr2.glb、mc-rental.glb、mc-driver.glb 来源于 MyCarting 提供的顺德 P1 场景 P1-Session.blend。
+RaceHUD 保留 KR2 和车手原始网格，进行了网格压缩、贴图缩小、分件和转向姿势采样。原工程注明数字基于 Open Sans Condensed (OFL)。
+https://youknowwoshinailong-dot.github.io/MyCarting/

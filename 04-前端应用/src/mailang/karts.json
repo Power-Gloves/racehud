@@ -8,6 +8,22 @@
     "url": "https://github.com/ohyeah2389/Modular-Kart"
   },
   {
+    "key": "mc-kr2",
+    "name": "KR2 · Rotax 41 号",
+    "angle": 180,
+    "by": "MyCarting",
+    "license": "合作素材",
+    "url": "https://youknowwoshinailong-dot.github.io/MyCarting/"
+  },
+  {
+    "key": "mc-rental",
+    "name": "P1 · 租赁车",
+    "angle": 180,
+    "by": "MyCarting",
+    "license": "合作素材",
+    "url": "https://youknowwoshinailong-dot.github.io/MyCarting/"
+  },
+  {
     "key": "401TS",
     "name": "Racer 401 TS",
     "angle": 180,
@@ -30,53 +46,5 @@
     "by": "本地 Blender 工程",
     "license": "",
     "url": ""
-  },
-  {
-    "key": "f48f8e",
-    "name": "Racing Kart",
-    "angle": 0,
-    "by": "scailman",
-    "license": "CC BY 4.0",
-    "url": "https://sketchfab.com/3d-models/racing-kart-f48f8e66bba6492eadc000d2585b6a32"
-  },
-  {
-    "key": "4462e8",
-    "name": "Go-Kart",
-    "angle": 0,
-    "by": "ROY",
-    "license": "CC BY 4.0",
-    "url": "https://sketchfab.com/3d-models/go-kart-4462e8d8d0784c1f91f06c18408b1deb"
-  },
-  {
-    "key": "Vinish",
-    "name": "Racing Kart 71",
-    "angle": 0,
-    "by": "vinish.dev",
-    "license": "CC BY 4.0",
-    "url": "https://vinish.dev/free-3d-models/"
-  },
-  {
-    "key": "be75c2",
-    "name": "Kart",
-    "angle": 0,
-    "by": "b3s",
-    "license": "CC BY 4.0",
-    "url": "https://sketchfab.com/3d-models/kart-be75c2ff6b1c4f0487ad1b689951c56a"
-  },
-  {
-    "key": "8f77df",
-    "name": "Go-Kart Classic",
-    "angle": 0,
-    "by": "stevespencer",
-    "license": "CC BY 4.0",
-    "url": "https://sketchfab.com/3d-models/go-kart-8f77df22ecc84682a0264c0310db0f70"
-  },
-  {
-    "key": "233881",
-    "name": "Go Kart",
-    "angle": 0,
-    "by": "Samuel Thomas",
-    "license": "CC BY 4.0",
-    "url": "https://sketchfab.com/3d-models/go-kart-2338810f0b1e444bace9bd7796b8c9e4"
   }
 ]

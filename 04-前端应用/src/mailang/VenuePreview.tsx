@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import * as T from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { boostWheelZoom } from './wheelZoom'
 import { loadVenue, release } from './venueModel'
 import routes from '../tracks/mycarting.json'
 import { overviewPose } from './overview'
@@ -22,6 +23,7 @@ function mount(host: HTMLDivElement, venue: Venue, slider: HTMLInputElement, rep
   scene.background = new T.Color(0x202327)
   const camera = new T.PerspectiveCamera(39, 1, 0.3, 1800)
   const controls = new OrbitControls(camera, renderer.domElement)
+  const removeWheelZoom = boostWheelZoom(renderer.domElement, controls)
   controls.maxPolarAngle = 1.45
   controls.minDistance = 4
   controls.maxDistance = 1450
@@ -112,6 +114,7 @@ function mount(host: HTMLDivElement, venue: Venue, slider: HTMLInputElement, rep
       abort.abort()
       cancelAnimationFrame(frame)
       observer.disconnect()
+      removeWheelZoom()
       controls.dispose()
       stripes?.dispose()
       release(scene)

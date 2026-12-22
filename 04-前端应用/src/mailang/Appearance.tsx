@@ -1,3 +1,4 @@
+import { factoryPaint, sportDriver } from './clubKart'
 import { supportsDriver } from './driver'
 import type { Smoothing } from './path'
 import { kits, type Model } from './showroom'
@@ -29,6 +30,9 @@ const colors = [
 export interface Look {
   align: boolean
   driver: boolean
+  driverStyle?: 'simple' | 'sport'
+  bodyPaint?: string
+  originalSuit?: boolean
   helmet: string
   suit: string
   marker: boolean
@@ -67,6 +71,7 @@ const defaults: Look = {
   opacity: 100,
 }
 const key = 'racehud.mailang.look.v1'
+const retiredModels = new Set(['233881', '8f77df', 'be75c2', '4462e8', 'f48f8e', 'Vinish'])
 export function useLook() {
   const [look, setLook] = useState<Look>(() => {
     try {
@@ -89,6 +94,7 @@ export function useLook() {
         return {
           ...defaults,
           ...s,
+          model: retiredModels.has(s.model) ? 'mod' : s.model,
           align: s.positionVersion === 2 && s.align === true,
           smoothing: ['原始', '平滑', '柔顺'].includes(s.smoothing)
             ? s.smoothing
@@ -387,6 +393,18 @@ export function VehicleOptions({ value: v, models, status, update }: {
               ))}
             </div>
           )}
+          {selected && factoryPaint[selected.key] && (
+            <div className="ml-paints">
+              <label>
+                车身
+                <input type="color" value={v.bodyPaint ?? factoryPaint[selected.key]}
+                  onChange={(e) => update({ bodyPaint: e.target.value })} />
+              </label>
+              <button disabled={!v.bodyPaint} onClick={() => update({ bodyPaint: undefined })}>
+                恢复原色
+              </button>
+            </div>
+          )}
           {status && <small role="status">{status}</small>}
         </div>
       )}
@@ -396,6 +414,23 @@ export function VehicleOptions({ value: v, models, status, update }: {
         <>
           {toggle('driver', '显示车手')}
           {v.driver && (
+            <div className="ml-options">
+              <button aria-pressed={!sportDriver(v)} onClick={() => update({ driverStyle: 'simple' })}>
+                简化车手
+              </button>
+              <button aria-pressed={sportDriver(v)} onClick={() => update({ driverStyle: 'sport' })}>
+                竞赛车手
+              </button>
+            </div>
+          )}
+          {sportDriver(v) && (
+            <div className="ml-title">
+              <b>车手原版涂装</b>
+              <button role="switch" aria-label="车手原版涂装" aria-checked={v.originalSuit !== false}
+                onClick={() => update({ originalSuit: v.originalSuit === false })} />
+            </div>
+          )}
+          {v.driver && !(sportDriver(v) && v.originalSuit !== false) && (
             <div className="ml-paints">
               {(['helmet', 'suit'] as const).map((k, i) => (
                 <label key={k}>
@@ -403,7 +438,7 @@ export function VehicleOptions({ value: v, models, status, update }: {
                   <input
                     type="color"
                     value={v[k]}
-                    onChange={(e) => update({ [k]: e.target.value })}
+                    onChange={(e) => update({ [k]: e.target.value, originalSuit: false })}
                   />
                 </label>
               ))}
