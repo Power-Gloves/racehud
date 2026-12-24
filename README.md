@@ -2,11 +2,11 @@
 
 在浏览器中把赛车视频与 GPS 遥测叠加，支持读取 GoPro 原片、带 DJI 遥控器定位数据的视频，也可以搭配外置 DLAP、VBO 日志。核心解析、预览和导出在本机浏览器完成。
 
-当前版本 **[v3.1.4](docs/release-v3.1.4.md)** 支持给视频和 GPS 分别打点，拖动关键帧吸附对齐。起跑线可在右侧对照画面微调，极简主题的 G 球移动更平滑。
+当前版本 **[v3.1.5](docs/release-v3.1.5.md)** 支持赛熊熊 VBO 和 DJI 原始 LRF。分享复盘时可直接发送同场的这两个文件，保留运动数据的视频可尝试自动对齐。
 
 [在线使用](https://power-gloves.github.io/racehud/)
 
-- [3.1.3 更新说明](docs/release-v3.1.3.md) · [3.1.2 图文更新说明与上手教程](docs/release-v3.1.2.md) · [3.1.1 更新说明](docs/release-v3.1.1.md) · [3.1.0 更新说明](docs/release-v3.1.0.md) · [3.0.0 更新说明](docs/release-v3.0.0.md)
+- [3.1.4 更新说明](docs/release-v3.1.4.md) · [3.1.3 更新说明](docs/release-v3.1.3.md) · [3.1.2 图文更新说明与上手教程](docs/release-v3.1.2.md) · [3.1.1 更新说明](docs/release-v3.1.1.md) · [3.1.0 更新说明](docs/release-v3.1.0.md) · [3.0.0 更新说明](docs/release-v3.0.0.md)
 
 ![麦浪赛道双车对比，模拟练习数据](docs/releases/3.1.0/duel.jpg)
 

@@ -1,7 +1,7 @@
 /**
  * DJI 视频内嵌遥测提取器（前端，File.slice 按需读取）
  *
- * 适配机型：DJI Osmo Action 4（dvtm_ac203.proto）
+ * 已验证运动数据：Action 4 原片（ac203）、Action 5 Pro LRF（ac204）
  *   - moov 在文件尾部
  *   - djmd track（handler=meta, format=djmd）逐帧一条 protobuf
  *   - 字段路径（逆向所得）：
@@ -9,147 +9,135 @@
  *       root.f3.f2.f9  = 姿态四元数 [w,x,y,z]
  *       root.f3.f2.f10 = 加速度向量 [x,y,z]（单位 g）★对齐用
  *
- * 注意：字段编号是从 Action 4 样本逆向的，换机型可能不同。
- *      probe() 通过检测 djmd track + dvtm_ac203 字符串来确认机型适配。
+ * 新机型需要用样本核对字段，不能仅凭 djmd 轨道判定。
  */
 import {
   readBytes, parseTopLevelBoxes, parseTracks, type SampleTable,
 } from './mp4'
-import { parsePb, pbChild, pbFloats, pbVarint } from './protobuf'
-import type { VideoTelemetry, VideoTelemetryExtractor, AccelSignal } from './types'
-
+import { parsePb, pbChild, pbVarint, type PbNode } from './protobuf'
+import type { VideoTelemetry, VideoTelemetryExtractor } from './types'
 import { RemoteGps } from './djiGps'
 
-const DJI_PROTO_MARKER = 'dvtm_ac203' // Action 4 数据模型标记
+// 按字段号读取，兼容乱序、新增字段和 protobuf 省略的零分量。
+function vector(nodes: PbNode[] | null, first: number, length: number): number[] | null {
+  if (!nodes) return null
+  const values = new Array<number>(length).fill(0)
+  for (const node of nodes) {
+    const index = node.field - first
+    if (index < 0 || index >= length) continue
+    if (node.float == null || !Number.isFinite(node.float)) return null
+    values[index] = node.float
+  }
+  return Math.hypot(...values) > 0 ? values : null
+}
+
+// 探测和完整提取共用同一套校验。型号、固件版本和 .proto 名称只用于展示。
+class DjiFrames {
+  private gps = new RemoteGps()
+  private origin?: number
+  private lastTs?: number
+  private lastIndex = 0
+  private t: number[] = []
+  private mag: number[] = []
+
+  add(sample: Uint8Array, index: number) {
+    const root = parsePb(sample, 0, sample.length)
+    const frame = pbChild(root, 3) ?? root
+    const ts = pbVarint(pbChild(frame, 1), 2)
+    if (ts == null || !Number.isSafeInteger(ts) || ts < 0) return
+    // djmd 按帧记录。忽略倒退、重复和异常大跳变，避免重采样时把坏时间戳当成长视频。
+    if (this.lastTs != null && (ts <= this.lastTs || ts - this.lastTs > (index - this.lastIndex) * 10e6)) return
+    this.origin ??= ts
+    this.lastTs = ts
+    this.lastIndex = index
+    this.gps.add(frame, ts)
+
+    const motion = pbChild(frame, 2)
+    const q = vector(pbChild(motion, 9), 1, 4)
+    const acc = vector(pbChild(motion, 10), 2, 3)
+    if (!q || !acc || Math.abs(Math.hypot(...q) - 1) > 0.1) return
+    this.t.push((ts - this.origin) / 1e6)
+    this.mag.push(bodyAccelToWorldHorizontal(acc, q))
+  }
+
+  hasTelemetry() {
+    return this.t.length >= 2 || !!this.gps.finish()
+  }
+
+  finish(model: string): VideoTelemetry {
+    const { t, mag } = this
+    const samples = this.gps.finish()
+    const rate = t.length > 1 ? (t.length - 1) / (t[t.length - 1] - t[0]) : 0
+    return {
+      device: 'dji',
+      model,
+      accel: { t, mag, rate, source: 'dji' },
+      hasGps: !!samples,
+      samples,
+      durationSec: ((this.lastTs ?? 0) - (this.origin ?? 0)) / 1e6,
+      sampleCount: samples?.length ?? mag.length,
+    }
+  }
+}
 
 export class DjiExtractor implements VideoTelemetryExtractor {
+  private tracks = new WeakMap<File, SampleTable>()
+
+  private async track(file: File): Promise<SampleTable> {
+    const cached = this.tracks.get(file)
+    if (cached) return cached
+    const moov = (await parseTopLevelBoxes(file)).find(b => b.type === 'moov')
+    if (!moov || moov.offset + moov.size > file.size) throw new Error('DJI: 未找到完整 moov box')
+    const buf = await readBytes(file, moov.offset, moov.size)
+    const track = parseTracks(buf, moov.headerSize, buf.length).find(t => t.format === 'djmd' && t.offsets.length)
+    if (!track) throw new Error('DJI: 未找到 djmd 遥测 track')
+    this.tracks.set(file, track)
+    return track
+  }
+
   async probe(file: File): Promise<boolean> {
     try {
-      const boxes = await parseTopLevelBoxes(file)
-      if (!boxes.some(b => b.type === 'moov')) return false
-      // 读 moov 找 djmd track
-      const moov = boxes.find(b => b.type === 'moov')!
-      const moovBuf = await readBytes(file, moov.offset, Math.min(moov.size, 8 * 1024 * 1024))
-      const tracks = parseTracks(moovBuf, moov.headerSize, moovBuf.length)
-      const djmd = tracks.find(t => t.format === 'djmd')
-      if (!djmd || djmd.offsets.length === 0) return false
-      // 读第一个样本确认 proto 标记
-      const first = await readBytes(file, djmd.offsets[0], djmd.sizes[0])
-      const ascii = bytesToAscii(first)
-      return ascii.includes(DJI_PROTO_MARKER)
+      const { offsets, sizes } = await this.track(file)
+      const last = offsets.length - 1
+      // 首帧可能只有设备信息，分散抽样也能覆盖延迟定位和局部缺帧。
+      const indices = new Set([0, 1, 2, Math.floor(last / 4), Math.floor(last / 2), Math.floor(last * 3 / 4), last - 1, last])
+      const frames = new DjiFrames()
+      for (const i of [...indices].sort((a, b) => a - b)) {
+        if (!sizes[i] || offsets[i] + sizes[i] > file.size) continue
+        frames.add(await readBytes(file, offsets[i], sizes[i]), i)
+      }
+      return frames.hasTelemetry()
     } catch {
       return false
     }
   }
 
   async extract(file: File, onProgress?: (r: number) => void): Promise<VideoTelemetry> {
-    const boxes = await parseTopLevelBoxes(file)
-    const moov = boxes.find(b => b.type === 'moov')
-    if (!moov) throw new Error('DJI: 未找到 moov box')
-
-    const moovBuf = await readBytes(file, moov.offset, moov.size)
-    const tracks = parseTracks(moovBuf, moov.headerSize, moovBuf.length)
-    const djmd = tracks.find(t => t.format === 'djmd')
-    if (!djmd) throw new Error('DJI: 未找到 djmd 遥测 track')
-
-    const { accel, model, count, durationSec, samples } = await this.readAccel(file, djmd, onProgress)
-
-    return {
-      device: 'dji',
-      model: model || 'DJI (Osmo Action)',
-      accel,
-      hasGps: !!samples,
-      samples,
-      durationSec,
-      sampleCount: samples?.length ?? count,
-    }
-  }
-
-  /** 批量读 djmd 样本，提取加速度模长 + 时间戳 */
-  private async readAccel(
-    file: File,
-    djmd: SampleTable,
-    onProgress?: (r: number) => void,
-  ): Promise<{ accel: AccelSignal; model: string; count: number; durationSec: number; samples?: VideoTelemetry['samples'] }> {
-    const gps = new RemoteGps()
-    const n = djmd.offsets.length
-    const t: number[] = []
-    const mag: number[] = []
-    let model = ''
-
-    // 为减少 I/O 次数：djmd 样本在文件里基本连续，按"连续区段"批量读
-    // 简化策略：找到样本覆盖的 [minOff, maxOff+lastSize)，一次性读进来（通常 ~11MB）
-    // djmd 样本逐帧穿插在 mdat 里，偏移散布整个文件（可达 GB 跨度）。
-    // 用滑动窗口按需读：样本偏移基本单调递增，窗口缓存能大幅减少 slice 次数。
+    const { offsets, sizes } = await this.track(file)
+    const frames = new DjiFrames()
+    const decoder = new TextDecoder('latin1')
+    let model: string | undefined
+    // djmd 穿插在 GB 级视频中，按滑动窗口读取，避免整段载入。
     const WIN = 8 * 1024 * 1024
     let winStart = -1
     let winBuf: Uint8Array = new Uint8Array(0)
-    const getSample = async (o: number, len: number): Promise<Uint8Array> => {
+    for (let i = 0; i < offsets.length; i++) {
+      const o = offsets[i], len = sizes[i]
+      if (!len || o + len > file.size) continue
       if (winStart < 0 || o < winStart || o + len > winStart + winBuf.length) {
         winStart = o
         winBuf = await readBytes(file, o, Math.max(WIN, len))
       }
-      return winBuf.subarray(o - winStart, o - winStart + len)
-    }
-
-    let firstTs: number | null = null
-    let lastTs = 0
-    for (let i = 0; i < n; i++) {
-      const sample = await getSample(djmd.offsets[i], djmd.sizes[i])
-      if (sample.length < djmd.sizes[i]) continue
-      const root = parsePb(sample, 0, sample.length)
-      const f3 = pbChild(root, 3) ?? root
-      const f2 = pbChild(f3, 2)
-      const acc = pbFloats(pbChild(f2, 10))  // 机体加速度 [x,y,z]（含重力）
-      const q = pbFloats(pbChild(f2, 9))     // 姿态四元数 [w,x,y,z]
-      // 时间戳 root.f3.f1.f2
-      const f1 = pbChild(f3, 1)
-      const ts = pbVarint(f1, 2)
-
-      if (ts != null) gps.add(f3, ts)
-      if (acc.length >= 3 && q.length >= 4) {
-        // 四元数把机体加速度旋转到世界系，去重力后取水平面运动加速度模长
-        // （纯重力 + 姿态干扰会淹没运动特征，必须补偿）
-        const horiz = bodyAccelToWorldHorizontal(acc, q)
-        mag.push(horiz)
-        if (ts != null) {
-          if (firstTs === null) firstTs = ts
-          lastTs = ts
-          t.push((ts - firstTs) / 1e6) // 微秒 → 秒（相对起点）
-        } else {
-          t.push(mag.length / 60) // 兜底：按 60fps 估
-        }
+      const sample = winBuf.subarray(o - winStart, o - winStart + len)
+      if (!model && i < 8) {
+        model = decoder.decode(sample.subarray(0, 4096)).match(/\bDJI [A-Za-z][A-Za-z0-9 ._+-]{1,47}/i)?.[0].trim()
       }
-      // 型号：从第一个含 schema 的样本里抓（样本 #0 较大）
-      if (!model && djmd.sizes[i] > 200) {
-        const ascii = bytesToAscii(sample)
-        const m = ascii.match(/DJI OsmoAction4/)
-        if (m) model = m[0].trim()
-      }
-      if (onProgress && (i & 1023) === 0) onProgress(i / n)
+      frames.add(sample, i)
+      if (onProgress && (i & 1023) === 0) onProgress(i / offsets.length)
     }
     onProgress?.(1)
-
-    const durationSec = firstTs !== null ? (lastTs - firstTs) / 1e6 : mag.length / 60
-    const rate = mag.length > 1 && durationSec > 0 ? (mag.length - 1) / durationSec : 59.94
-
-    return {
-      accel: { t, mag, rate, source: 'dji' },
-      model,
-      samples: gps.finish(),
-      count: mag.length,
-      durationSec,
-    }
+    return frames.finish(model ?? 'DJI')
   }
-}
-
-function bytesToAscii(buf: Uint8Array): string {
-  let s = ''
-  for (let i = 0; i < buf.length; i++) {
-    const c = buf[i]
-    s += c >= 0x20 && c <= 0x7e ? String.fromCharCode(c) : ' '
-  }
-  return s
 }
 
 /**

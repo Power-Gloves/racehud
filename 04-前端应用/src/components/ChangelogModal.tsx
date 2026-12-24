@@ -13,6 +13,7 @@ const images = import.meta.glob<string>('./history/*.{jpg,png}', {
   import: 'default',
 })
 const dimensions: Record<string, [number, number]> = {
+  '3.1.5': [1342, 288],
   '3.1.4': [1342, 288],
   '3.1.3': [1920, 1080],
   '3.0.0': [1080, 810],
@@ -24,6 +25,19 @@ const dimensions: Record<string, [number, number]> = {
   '2.0.0': [960, 540],
 }
 const releases = [
+  {
+    version: '3.1.5',
+    date: '2026-12-24',
+    title: '赛熊熊 VBO 与 DJI 轻量视频',
+    icon: '◇',
+    items: [
+      '支持导入赛熊熊导出的 VBO，读取 GPS 轨迹、速度和采样频率。记录日期按日志里的 UTC 时间识别。',
+      '分享复盘时，可发送同一场的 DJI 原始 LRF 和 VBO，无需传输几 GB 的原片或修改文件后缀。',
+      'DJI 视频按实际运动数据识别。已验证 Action 4 原片和 Action 5 Pro 的 LRF。',
+      '视频保留有效运动数据时会尝试自动对齐。若提示信号不可靠，先核对场次，再解锁时间轴手动打点。',
+    ],
+    shots: [{ src: images['./history/sync.png'], label: '手动对齐示例 · 在两条轨道标记同一次过线（模拟数据）' }],
+  },
   {
     version: '3.1.4',
     date: '2026-12-23',

@@ -1,7 +1,7 @@
 import { ModeHeader } from './components/ModeHeader'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useFilmstrip } from './components/filmstrip'
-import { isGpsPair, selectMedia } from './telemetry/media'
+import { isGpsPair, selectMedia, videoObjectUrl } from './telemetry/media'
 import { lapSeekTime } from './telemetry/time'
 import { nearestCrossing, previewGate } from './telemetry/prepare'
 import { interpolateSampleAt } from './telemetry/laps'
@@ -34,7 +34,7 @@ import { usePairing } from './hooks/usePairing'
 import { createStartLightsCue } from './themes/startLights'
 import { getComparableLaps } from './telemetry/lapCompare'
 
-const VERSION = 'v3.1.4'
+const VERSION = 'v3.1.5'
 
 export default function App() {
   const navigate = usePageTransition()
@@ -380,7 +380,7 @@ export default function App() {
     if (changed) {
       videoRef.current?.pause()
       setVideo(nextVideo ? {
-        file: nextVideo, name: nextVideo.name, size: nextVideo.size, url: URL.createObjectURL(nextVideo),
+        file: nextVideo, name: nextVideo.name, size: nextVideo.size, url: videoObjectUrl(nextVideo),
       } : null)
       setVideoMeta(null)
       setVideoCurrentTime(0)

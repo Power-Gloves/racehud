@@ -1,4 +1,4 @@
-import { selectMedia } from '../telemetry/media'
+import { selectMedia, videoObjectUrl, videoTypes } from '../telemetry/media'
 import { pickerAccept } from '../components/pickerAccept'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -133,7 +133,7 @@ export function Drivers({
           relativeTime = !!vt.meta.relativeTime
           lead = (vt.meta.startTime - (vt.meta.videoOrigin ?? vt.meta.startTime)) / 1000
         } else throw Error('请选择日志或带 GPS 的视频')
-        if (video) url = URL.createObjectURL(video)
+        if (video) url = videoObjectUrl(video)
         d = {
           ...params,
           videoShift: params.videoShift + lead,
@@ -211,7 +211,7 @@ export function Drivers({
                 车载视频
                 <input
                   type="file"
-                  accept={pickerAccept('.mp4,.mov')}
+                  accept={pickerAccept(videoTypes)}
                   onChange={(e) => pick(e.currentTarget, 'video')}
                 />
               </label>

@@ -142,7 +142,7 @@ export function CameraArt() {
 function MediaGuide() {
   return (
     <ul
-      title="视频 MP4 / MOV　·　GPS 日志 DLAP / VBO"
+      title="视频 MP4 / MOV / LRF　·　GPS 日志 DLAP / VBO"
       className="media-guide"
       aria-label="支持的素材组合"
     >
