@@ -69,7 +69,7 @@ videoSec = (gpsT - G + D - V) / 1000
 
 - `export/storage.ts` 创建磁盘 StreamTarget，2 MiB 分块。支持保存选择器时直接写选定文件，否则 OPFS 临时文件；正常完成才提交，取消和失败 abort 未提交写入。
 - `exporter.ts` 必须显式使用 `fastStart:false`，禁止恢复 BufferTarget 或构建完整输出 ArrayBuffer。CanvasSink 使用两个循环画布。
-- `exportVideo` 返回磁盘 File（Blob 子类）；有 destination 时 App 不再次下载；无 destination 时 downloadBlob 负责下载并延迟清理。直接调用者通过 releaseExport 清理临时文件。
+- `exportVideo` 返回磁盘 File（Blob 子类）。有 destination 时 App 不再次下载。无 destination 时工作台和三维对比通过 `useVideoSave` 交付，桌面端请求下载，移动端显示可重试的保存面板。用原始 Blob 调用 releaseExport 清理临时文件。
 - 新增 `studio/clean.ts` 的蓝白、薄荷、珊瑚主题，目前注册十二套。
 - 原数学回归加实际复用器存储回归在 `npm test` 中执行。实拍素材为麦浪 8.88 GB / 2070.165 秒 HEVC 视频与 DLAP；完整记录见 v2.3.0 发布说明。
 

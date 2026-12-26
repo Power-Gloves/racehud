@@ -13,6 +13,7 @@ const images = import.meta.glob<string>('./history/*.{jpg,png}', {
   import: 'default',
 })
 const dimensions: Record<string, [number, number]> = {
+  '3.1.6': [378, 229],
   '3.1.5': [1342, 288],
   '3.1.4': [1342, 288],
   '3.1.3': [1920, 1080],
@@ -25,6 +26,18 @@ const dimensions: Record<string, [number, number]> = {
   '2.0.0': [960, 540],
 }
 const releases = [
+  {
+    version: '3.1.6',
+    date: '2026-12-26',
+    title: '手机导出视频可重试保存',
+    icon: '↓',
+    items: [
+      '工作台和三维对比导出视频时，如果手机浏览器没有让你选择保存位置，视频生成后请点「下载 MP4」。',
+      '没看到下载任务？保留面板，可以再次下载、打开视频，或在支持文件分享的手机上选择「系统分享」，不用重新导出。',
+      '确认文件已保存后再关闭面板。已选保存位置的浏览器仍直接写入文件。',
+    ],
+    shots: [{ src: images['./history/mobile-save.png'], label: '手机保存面板 · 模拟数据' }],
+  },
   {
     version: '3.1.5',
     date: '2026-12-24',

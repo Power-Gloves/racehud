@@ -6,7 +6,11 @@ export function pickerAccept(
   types: string,
   device: Pick<Navigator, 'userAgent' | 'maxTouchPoints'> = navigator,
 ) {
+  return isMobileDevice(device) ? undefined : types
+}
+
+export function isMobileDevice(device: Pick<Navigator, 'userAgent' | 'maxTouchPoints'> = navigator) {
   const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(device.userAgent)
   const desktopIPad = /Macintosh/i.test(device.userAgent) && device.maxTouchPoints > 1
-  return mobile || desktopIPad ? undefined : types
+  return mobile || desktopIPad
 }

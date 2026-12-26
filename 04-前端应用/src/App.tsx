@@ -23,6 +23,7 @@ const LapCompare = lazy(() => import('./components/LapCompare'))
 import { createSession, hasFinish } from './telemetry/session'
 import { exportPlan } from './export/plan'
 import { downloadFile } from './export/download'
+import { useVideoSave } from './components/VideoSave'
 import { videoVbo } from './export/vbo'
 import './workspace.css'
 import './refresh.css'
@@ -34,7 +35,7 @@ import { usePairing } from './hooks/usePairing'
 import { createStartLightsCue } from './themes/startLights'
 import { getComparableLaps } from './telemetry/lapCompare'
 
-const VERSION = 'v3.1.5'
+const VERSION = 'v3.1.6'
 
 export default function App() {
   const navigate = usePageTransition()
@@ -79,6 +80,7 @@ export default function App() {
 
   // 导出状态
   const [exporting, setExporting] = useState(false)
+  const { saveVideo, saveDialog } = useVideoSave()
   const [exportProgress, setExportProgress] = useState(0)
   const exportAbortRef = useRef<AbortController | null>(null)
 
@@ -146,7 +148,7 @@ export default function App() {
         suggestedName: filename,
         types: [{ description: 'MP4 视频', accept: { 'video/mp4': ['.mp4'] } }],
       }) : undefined
-      const { exportVideo, downloadBlob } = await import('./export/exporter')
+      const { exportVideo, releaseExport } = await import('./export/exporter')
       setPhase('正在编码')
       const blob = await exportVideo({
         embedGps: settings.embedGps,
@@ -169,8 +171,11 @@ export default function App() {
         signal: abort.signal,
         onProgress: setExportProgress,
       })
-      if (!destination) downloadBlob(blob, filename)
-      setSyncMsg('✓ 导出完成')
+      if (destination) setSyncMsg('✓ 视频已保存')
+      else if (abort.signal.aborted) {
+        await releaseExport(blob)
+        setSyncMsg('已取消导出')
+      } else setSyncMsg(saveVideo(blob, filename, releaseExport))
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e)
       if (msg.includes('取消') || (e instanceof DOMException && e.name === 'AbortError')) setSyncMsg('已取消导出')
@@ -677,6 +682,7 @@ export default function App() {
         </div>
       )}
 
+      {saveDialog}
       {/* 更新说明弹窗 */}
       <ChangelogModal 
         isOpen={showChangelog} 

@@ -47,6 +47,12 @@
 
 实现见 [SettingsPanel.tsx](../../04-前端应用/src/components/SettingsPanel.tsx) 和 `.inspector .grid-flow-col`、`.save-area`、`.gps-option`。
 
+#### 手机保存视频
+
+![手机保存面板，使用模拟视频和定位数据](images/mobile-save.png)
+
+工作台和三维对比在手机上通过临时文件导出时共用[保存面板](../../04-前端应用/src/components/VideoSave.tsx)。用「视频已生成」区分编码完成和下载成功。主操作「下载 MP4」可重复点击，支持文件分享时提供「系统分享」。保留「打开视频」作为备用入口。确认保存后关闭面板，Esc 一次只关闭最上层。已直接写入所选文件时无需二次下载。
+
 ### 3. 可增长的赛道库
 
 ![赛道库使用小轮廓、名称、布局和进入按钮](images/library.png)

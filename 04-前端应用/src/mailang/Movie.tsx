@@ -2,6 +2,7 @@ import type { Run } from '../tracks/sessions'
 import { movieMargins } from './movieRange'
 import { useEffect, useRef, useState } from 'react'
 import type { Key, Shot } from './film'
+import { useVideoSave } from '../components/VideoSave'
 export function Movie({
   pair, distance, wholeLap,
   limit,
@@ -22,7 +23,7 @@ export function Movie({
     shot: Shot,
     signal: AbortSignal,
     update: (n: number) => void,
-  ) => Promise<void>
+  ) => Promise<{ blob: Blob; filename: string }>
   close: () => void
 }) {
   const [fps, setFps] = useState<30 | 60>(60)
@@ -39,8 +40,11 @@ export function Movie({
     [message, info] = useState(''),
     [percent, set] = useState(0)
   const task = useRef<AbortController>()
+  const { saveVideo, saveDialog } = useVideoSave()
+  const saving = !!saveDialog
   useEffect(() => () => task.current?.abort(), [])
   useEffect(() => {
+    if (saving) return
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing) return
       event.stopPropagation()
@@ -48,7 +52,7 @@ export function Movie({
     }
     window.addEventListener('keydown', escape, true)
     return () => window.removeEventListener('keydown', escape, true)
-  }, [busy, close])
+  }, [busy, close, saving])
   async function go() {
     if (
       !(from >= 0 && to <= limit + 0.0005 && from < to && to - from >= 0.034)
@@ -61,12 +65,16 @@ export function Movie({
     set(0)
     wait(true)
     try {
-      await render(
+      const { releaseExport } = await import('../export/storage')
+      const { blob, filename } = await render(
         { start: buffered ? -before : from, end: buffered ? limit + after : Math.min(limit, to), portrait, size, fps, style, keys },
         ctl.signal,
         set,
       )
-      info('已生成 MP4，请查看浏览器下载。')
+      if (ctl.signal.aborted) {
+        await releaseExport(blob)
+        info('已取消导出')
+      } else info(saveVideo(blob, filename, releaseExport) ?? '')
     } catch (e) {
       info(e instanceof Error ? e.message : '导出失败，请降低分辨率重试')
     } finally {
@@ -75,6 +83,7 @@ export function Movie({
   }
   return (
     <div className="rh-shade">
+      {saveDialog}
       <section className="rh-card" role="dialog" aria-label="三维导出">
         <header>
           <h2>导出三维对比</h2>

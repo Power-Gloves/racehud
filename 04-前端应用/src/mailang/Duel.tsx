@@ -603,7 +603,6 @@ function Player({
           close={() => exporting(false)}
           render={async (shot, signal, update) => {
             const { film } = await import('./film')
-            const { downloadBlob } = await import('../export/exporter')
             const engine = scene.current
             if (signal.aborted) throw Error('已取消导出')
             if (!engine) throw Error('三维画面未就绪')
@@ -622,14 +621,7 @@ function Player({
                 signal,
                 update,
               )
-              downloadBlob(
-                blob,
-                'RaceHUD-L' +
-                  a.item.lap.lapNum +
-                  '-L' +
-                  b.item.lap.lapNum +
-                  '.mp4',
-              )
+              return { blob, filename: `RaceHUD-L${a.item.lap.lapNum}-L${b.item.lap.lapNum}.mp4` }
             } finally {
               if (scene.current === engine)
                 engine.multi(

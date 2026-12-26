@@ -1,0 +1,37 @@
+.video-save {
+  width: min(380px, 92vw);
+  max-height: 90dvh;
+  overflow: auto;
+  margin: auto;
+  padding: 18px;
+  border: 1px solid #ffffff20;
+  border-radius: 16px;
+  background: #252528;
+  color: #f5f5f7;
+  box-shadow: 0 18px 50px #0006;
+  font: 14px/1.5 "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+}
+.video-save::backdrop { background: #09090ba8; backdrop-filter: blur(5px); }
+.video-save header, .video-save-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.video-save h2 { font-size: 17px; font-weight: 650; }
+.video-save p { margin-top: 10px; color: #c4c4cc; overflow-wrap: anywhere; font-size: 13px; }
+.video-save p a { color: #68bcff; padding: 0 3px; text-decoration: underline; }
+.video-save-actions { margin: 18px 0 14px; }
+.video-save button, .video-save-actions a {
+  border-radius: 9px;
+  background: #424246;
+  color: #fff;
+  font-weight: 600;
+  padding: 7px 12px;
+  text-align: center;
+}
+.video-save-actions > * { flex: 1; min-height: 44px; align-content: center; }
+.video-save-actions a { background: #0878e8; padding-block: 11px; }
+.video-save :is(a,button):focus-visible { outline: 2px solid #77bcff; outline-offset: 3px; }
+.video-save :is(a,button):hover { filter: brightness(1.12); }
+.video-save button:disabled { opacity: .55; }

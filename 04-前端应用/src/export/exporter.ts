@@ -25,8 +25,7 @@ import { videoLayout, HUD_W, HUD_H } from '../themes/layout'
 import { renderHud } from '../themes/render'
 import { loadHudFonts } from '../themes/fonts'
 import type { StartLightsCue } from '../themes/startLights'
-import { createDiskOutput, releaseExport } from './storage'
-import { downloadFile } from './download'
+import { createDiskOutput } from './storage'
 export { releaseExport } from './storage'
 
 export interface ExportRange {
@@ -238,9 +237,4 @@ export async function exportVideo(opts: ExportOptions): Promise<Blob> {
   } finally {
     input.dispose()
   }
-}
-
-/** 建议浏览器下载 blob 为指定文件名 */
-export function downloadBlob(blob: Blob, filename: string): void {
-  downloadFile(blob, filename, () => void releaseExport(blob))
 }
